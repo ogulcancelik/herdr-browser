@@ -10,6 +10,7 @@ import {
   pageTitle,
 } from "./browser";
 import { parseArgs } from "./args";
+import { webmcpCallExpression, webmcpListExpression } from "./webmcp";
 import {
   automation,
   back,
@@ -86,6 +87,22 @@ async function main() {
     } else {
       console.log(JSON.stringify(await evalExpression(first), null, 2));
     }
+    return;
+  }
+
+  if (args.command === "webmcp-tools") {
+    const [url] = args.positionals;
+    if (url) {
+      await openUrl(url);
+    }
+    console.log(JSON.stringify(await evalExpression(webmcpListExpression()), null, 2));
+    return;
+  }
+
+  if (args.command === "webmcp-call") {
+    const [name, argsJson] = args.positionals;
+    requireArg(name, "missing tool name");
+    console.log(JSON.stringify(await evalExpression(webmcpCallExpression(name, argsJson ?? "{}")), null, 2));
     return;
   }
 
@@ -257,6 +274,8 @@ Usage:
   herdr-browser type <selector> <text>
   herdr-browser press [selector] <key>
   herdr-browser wait <expression> [timeoutMs]
+  herdr-browser webmcp-tools [url]
+  herdr-browser webmcp-call <name> [argsJson]
   herdr-browser text
   herdr-browser console
   herdr-browser metrics

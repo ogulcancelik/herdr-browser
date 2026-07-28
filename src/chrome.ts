@@ -54,6 +54,11 @@ export async function launchChrome(): Promise<ChromeInstance> {
     // the page, which is a repaint with scrollY pinned, so the pane visibly
     // jitters while nothing is actually scrolling.
     "--disable-features=Translate,ElasticOverscroll",
+    // WebMCP: lets pages register agent tools via navigator.modelContext and
+    // exposes navigator.modelContextTesting for automation. Experimental in
+    // Chrome; harmless no-op on builds without the feature.
+    "--enable-experimental-web-platform-features",
+    "--enable-features=WebModelContext,WebMCPTesting",
     "--disable-hang-monitor",
     "--disable-popup-blocking",
     "--disable-prompt-on-repost",
