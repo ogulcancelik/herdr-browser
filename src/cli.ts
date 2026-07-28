@@ -96,7 +96,11 @@ async function main() {
     if (url) {
       await openUrl(url);
     }
-    await printWebmcpResult(await evalExpression(webmcpListExpression(url ? 5000 : 0)));
+    await printWebmcpResult(
+      await evalExpression(webmcpListExpression(url ? 5000 : 0)),
+      undefined,
+      args.output,
+    );
     return;
   }
 
@@ -111,7 +115,7 @@ async function main() {
     if (url) {
       await openUrl(url);
     }
-    await printWebmcpResult(await evalExpression(expression), name);
+    await printWebmcpResult(await evalExpression(expression), name, args.output);
     return;
   }
 
@@ -260,22 +264,50 @@ async function withSession(callback: (session: Awaited<ReturnType<typeof createB
   }
 }
 
+const MAX_WEBMCP_STDOUT_BYTES = 8192;
+
 // WebMCP results carry which tool answered and which page it came from, so a
 // transcript shows provenance instead of a bare payload. The same envelope
 // reports whether the browser is actually on screen: a view can exist with no
 // pane, in which case every command succeeds against a browser nobody sees.
-async function printWebmcpResult(result: EvalResponse, tool?: string): Promise<void> {
+async function printWebmcpResult(
+  result: EvalResponse,
+  tool?: string,
+  outputPath?: string,
+): Promise<void> {
   const views = (await listViews()).views;
   const view = views.find((candidate) => candidate.pane_id !== null) ?? views[0];
   const visible = Boolean(view?.pane_id);
-  console.log(JSON.stringify({
+  const envelope = {
     ...result,
     source: "webmcp",
     ...(tool ? { tool } : {}),
     url: view?.url ?? null,
     visible,
     pane_id: view?.pane_id ?? null,
-  }, null, 2));
+  };
+
+  // Tool payloads can run to tens of kilobytes, which is ruinous when the
+  // reader is a model paying for every byte. Keep stdout bounded and put the
+  // whole thing on disk on request, so it never has to be fetched twice.
+  const body = JSON.stringify(envelope, null, 2);
+  if (outputPath) {
+    const path = resolve(outputPath);
+    await Bun.write(path, body);
+    console.log(JSON.stringify({ ...envelope, value: { saved_to: path, bytes: body.length } }, null, 2));
+  } else if (body.length > MAX_WEBMCP_STDOUT_BYTES) {
+    console.log(JSON.stringify({
+      ...envelope,
+      value: {
+        truncated: true,
+        bytes: body.length,
+        preview: JSON.stringify(envelope.value).slice(0, MAX_WEBMCP_STDOUT_BYTES),
+        hint: "re-run with --output PATH to keep the full result",
+      },
+    }, null, 2));
+  } else {
+    console.log(body);
+  }
   if (!visible) {
     console.error(
       "warning: no visible browser pane — this ran in a browser the user cannot see.\n" +
@@ -307,8 +339,8 @@ Usage:
   herdr-browser type <selector> <text>
   herdr-browser press [selector] <key>
   herdr-browser wait <expression> [timeoutMs]
-  herdr-browser webmcp-tools [url]
-  herdr-browser webmcp-call <name> [argsJson] [url]
+  herdr-browser webmcp-tools [url] [--output path]
+  herdr-browser webmcp-call <name> [argsJson] [url] [--output path]
   herdr-browser text
   herdr-browser console
   herdr-browser metrics

@@ -53,6 +53,21 @@ describe("webmcp expressions", () => {
     expect(calls).toEqual([[name, args]]);
   });
 
+  test("a wrong tool name reports the names the page does have", async () => {
+    const navigator = {
+      modelContextTesting: {
+        executeTool: async () => {
+          throw new Error("Tool not found: nope");
+        },
+        listTools: async () => [{ name: "get_cart" }, { name: "browse_store" }],
+      },
+    };
+    const run = new Function("navigator", `return ${webmcpCallExpression("nope", "{}")}`);
+    await expect(run(navigator)).rejects.toThrow(
+      "no tool named nope on this page. available: browse_store, get_cart",
+    );
+  });
+
   test("waitMs of 0 skips the late-registration wait entirely", () => {
     expect(webmcpListExpression(0)).toContain("0 > 0");
   });

@@ -65,6 +65,13 @@ for a tool that takes no arguments, or the URL is read as the argument JSON:
 bun run "<plugin_root>/src/cli.ts" webmcp-call <name> '<argsJson>' [url]
 ```
 
+Results over 8 KiB print as a truncated preview with `truncated` and `bytes`.
+Pass `--output PATH` to write the whole result to disk and keep only a
+`saved_to` summary on stdout — worth doing up front for a tool you expect to be
+chatty, or one you would rather not call twice. Calling a name the page does not
+have fails with the list of names it does have, so a wrong guess costs one call
+rather than a re-listing.
+
 Both commands print the evaluated result under `value`, wrapped in an envelope
 naming where the answer came from: `source`, `tool`, `url`, `visible`, and
 `pane_id`. Inside `value`, `supported: false` means this browser has no WebMCP

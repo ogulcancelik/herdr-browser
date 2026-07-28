@@ -69,10 +69,24 @@ export function webmcpCallExpression(name: string, argsJson: string): string {
     if (!navigator.modelContextTesting) {
       throw new Error("this page's browser has no WebMCP testing API");
     }
-    const result = await navigator.modelContextTesting.executeTool(
-      ${JSON.stringify(name)},
-      ${JSON.stringify(argsJson)},
-    );
+    let result;
+    try {
+      result = await navigator.modelContextTesting.executeTool(
+        ${JSON.stringify(name)},
+        ${JSON.stringify(argsJson)},
+      );
+    } catch (error) {
+      // A wrong name is the common failure and the cheapest to explain, so
+      // spend one extra listTools() on saying what this page actually has.
+      const names = (await navigator.modelContextTesting.listTools()).map((tool) => tool.name);
+      if (!names.includes(${JSON.stringify(name)})) {
+        throw new Error(
+          "no tool named " + ${JSON.stringify(name)} + " on this page. available: " +
+            (names.length ? names.sort().join(", ") : "(none)"),
+        );
+      }
+      throw error;
+    }
     // Results arrive as a string. It is usually a JSON envelope, but a tool
     // may legitimately return plain text — parsing must not turn that into an
     // error.
