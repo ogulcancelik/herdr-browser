@@ -96,6 +96,35 @@ plugin browser.
 The agent-oriented workflow is documented in
 [`skills/herdr-browser/SKILL.md`](skills/herdr-browser/SKILL.md).
 
+## WebMCP Page Tools
+
+A page can register its own agent-callable tools through WebMCP
+(`navigator.modelContext`), so an agent can invoke the site's declared actions
+instead of inferring clicks from the DOM. Chromium ships the feature behind
+flags, which the plugin's launch already sets, and the two commands below read
+and run those tools in the browser the pane is rendering:
+
+```bash
+bun run "<plugin_root>/src/cli.ts" webmcp-tools [url] [--output path]
+bun run "<plugin_root>/src/cli.ts" webmcp-call <name> [argsJson] [url] [--output path]
+```
+
+`webmcp-tools` navigates when given a URL and prints the page's tools with their
+schemas, waiting for the platform's `toolchange` event so tools registered by
+deferred scripts are not missed. `webmcp-call` executes one by name; a trailing
+URL navigates first, so pass `'{}'` explicitly for a tool that takes no
+arguments. Results over 8 KiB print truncated — use `--output PATH` to keep the
+whole payload.
+
+Both commands report `source`, `tool`, `url`, `visible`, and `pane_id` alongside
+the result. `visible: false` means the view has no pane and the user is watching
+nothing, which is legitimate for headless runs but usually a mistake here; a
+warning goes to stderr with the command that opens a pane.
+
+This targets the experimental `navigator.modelContextTesting` surface. The
+proposal is still moving, so treat it as an adapter that tracks Chrome rather
+than a stable API.
+
 ## Open A Browser Pane
 
 Open a blank browser in a right split:
