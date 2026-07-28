@@ -7,6 +7,10 @@ describe("webmcp expressions", () => {
     expect(webmcpListExpression()).toContain("navigator.modelContextTesting");
   });
 
+  test("list expression waits on the toolchange event, not a poll loop", () => {
+    expect(webmcpListExpression()).toContain("toolchange");
+  });
+
   test("call expression embeds name and args as JSON literals", () => {
     const expression = webmcpCallExpression('weird"name`${x}', '{"a":1}');
     expect(expression).toContain('"weird\\"name`${x}"');
