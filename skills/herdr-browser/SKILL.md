@@ -45,6 +45,31 @@ Herdr tab strip and rendered target. A tool that changes only its own internal
 selected-page state must also bring that page to front; local tool state is not
 observable through CDP.
 
+## WebMCP Tools
+
+Pages may expose their own agent tools through `navigator.modelContext`
+(WebMCP). Prefer these over DOM automation when present: they are the site's
+own declared actions, with schemas, instead of inferred clicking.
+
+List what the visible page offers, optionally navigating first:
+
+```bash
+bun run "<plugin_root>/src/cli.ts" webmcp-tools [url]
+```
+
+`supported: false` means the browser lacks the feature; an empty `tools` array
+means the page registered none. Execute a listed tool by name, with arguments
+matching its `inputSchema`:
+
+```bash
+bun run "<plugin_root>/src/cli.ts" webmcp-call <name> '<argsJson>'
+```
+
+Read-style tools are safe to call for discovery. Ask the user first for
+anything that mutates state or starts a side-effectful flow — checkout,
+purchase, authentication, order changes, form submission, or deletion — even
+when the page describes it benignly.
+
 Tool bootstrap:
 
 - Browser Use: set `BU_CDP_URL` to `cdp_http_url` or `BU_CDP_WS` to
