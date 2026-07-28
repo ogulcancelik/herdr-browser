@@ -11,6 +11,7 @@ import {
 } from "./browser";
 import { parseArgs } from "./args";
 import { webmcpCallExpression, webmcpListExpression } from "./webmcp";
+import type { EvalResponse } from "./daemonProtocol";
 import {
   automation,
   back,
@@ -95,19 +96,22 @@ async function main() {
     if (url) {
       await openUrl(url);
     }
-    console.log(JSON.stringify(await evalExpression(webmcpListExpression()), null, 2));
+    await printWebmcpResult(await evalExpression(webmcpListExpression(url ? 5000 : 0)));
     return;
   }
 
   if (args.command === "webmcp-call") {
     const [name, argsJson, url] = args.positionals;
     requireArg(name, "missing tool name");
-    // Navigating here saves the caller a separate open round trip, which
+    // Build the expression first: it rejects malformed arguments, and doing
+    // that after navigating would change the visible page before failing.
+    const expression = webmcpCallExpression(name, argsJson ?? "{}");
+    // Navigating here saves the caller a separate CLI invocation, which
     // dominates the cost when an agent drives this one command at a time.
     if (url) {
       await openUrl(url);
     }
-    console.log(JSON.stringify(await evalExpression(webmcpCallExpression(name, argsJson ?? "{}")), null, 2));
+    await printWebmcpResult(await evalExpression(expression), name);
     return;
   }
 
@@ -253,6 +257,30 @@ async function withSession(callback: (session: Awaited<ReturnType<typeof createB
     await callback(session);
   } finally {
     await session.close();
+  }
+}
+
+// WebMCP results carry which tool answered and which page it came from, so a
+// transcript shows provenance instead of a bare payload. The same envelope
+// reports whether the browser is actually on screen: a view can exist with no
+// pane, in which case every command succeeds against a browser nobody sees.
+async function printWebmcpResult(result: EvalResponse, tool?: string): Promise<void> {
+  const views = (await listViews()).views;
+  const view = views.find((candidate) => candidate.pane_id !== null) ?? views[0];
+  const visible = Boolean(view?.pane_id);
+  console.log(JSON.stringify({
+    ...result,
+    source: "webmcp",
+    ...(tool ? { tool } : {}),
+    url: view?.url ?? null,
+    visible,
+    pane_id: view?.pane_id ?? null,
+  }, null, 2));
+  if (!visible) {
+    console.error(
+      "warning: no visible browser pane — this ran in a browser the user cannot see.\n" +
+        "  open one with: herdr plugin pane open --plugin official.browser --entrypoint browser",
+    );
   }
 }
 

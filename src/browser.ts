@@ -739,7 +739,16 @@ export async function evaluate(
   }, session.sessionId, timeoutMs);
 
   if (result.exceptionDetails) {
-    throw new Error(`evaluation failed: ${JSON.stringify(result.exceptionDetails)}`);
+    // Lead with the thrown value's own message; the full CDP detail is only
+    // useful when there is nothing better to say.
+    const details = result.exceptionDetails as {
+      exception?: { description?: string };
+      text?: string;
+    };
+    const message = details.exception?.description
+      ?? details.text
+      ?? JSON.stringify(result.exceptionDetails);
+    throw new Error(`evaluation failed: ${message}`);
   }
 
   return result.result.value ?? result.result.description ?? null;

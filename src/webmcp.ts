@@ -3,19 +3,30 @@
 // executes them. Both expressions run through the existing eval plumbing, so
 // no daemon protocol changes are needed.
 
-export function webmcpListExpression(): string {
+// waitMs is the backstop for tools that register late. Pass 0 when the page
+// was already loaded before this call: anything it was going to register has
+// had its chance, and waiting would just stall a probe of a toolless page.
+export function webmcpListExpression(waitMs = 5000): string {
   // Sites often register tools from deferred scripts after load (Shopify's
   // storefront script does), so an immediate list can be empty. Wait for the
   // platform's own toolchange event rather than polling: it fires as soon as
   // registration happens, and the timeout is only a backstop.
   return `(async () => {
     if (!navigator.modelContextTesting) {
-      return { supported: "modelContext" in navigator, tools: null };
+      // A page can register tools while this browser still lacks the
+      // automation surface needed to list or run them, so report the two
+      // separately rather than calling that "supported".
+      return {
+        supported: false,
+        registrationApi: "modelContext" in navigator || "modelContext" in document,
+        error: "this browser has no WebMCP testing API",
+        tools: null,
+      };
     }
     let tools = await navigator.modelContextTesting.listTools();
-    if (tools.length === 0) {
+    if (tools.length === 0 && ${waitMs} > 0) {
       await new Promise((resolve) => {
-        const timer = setTimeout(resolve, 5000);
+        const timer = setTimeout(resolve, ${waitMs});
         navigator.modelContextTesting.addEventListener?.("toolchange", () => {
           clearTimeout(timer);
           resolve();
@@ -25,13 +36,26 @@ export function webmcpListExpression(): string {
     }
     return {
       supported: true,
-      tools: tools.map((tool) => ({
-        name: tool.name,
-        description: tool.description,
-        inputSchema: typeof tool.inputSchema === "string"
-          ? JSON.parse(tool.inputSchema)
-          : tool.inputSchema ?? null,
-      })),
+      tools: tools.map((tool) => {
+        // Page data is untrusted: one tool with an unparseable schema must not
+        // hide every other tool on the page.
+        let inputSchema = tool.inputSchema ?? null;
+        let schemaError;
+        if (typeof inputSchema === "string") {
+          try {
+            inputSchema = JSON.parse(inputSchema);
+          } catch (error) {
+            schemaError = String(error);
+          }
+        }
+        return {
+          name: tool.name,
+          description: tool.description,
+          annotations: tool.annotations ?? null,
+          inputSchema,
+          ...(schemaError ? { schemaError } : {}),
+        };
+      }).sort((a, b) => a.name.localeCompare(b.name)),
     };
   })()`;
 }
@@ -49,6 +73,16 @@ export function webmcpCallExpression(name: string, argsJson: string): string {
       ${JSON.stringify(name)},
       ${JSON.stringify(argsJson)},
     );
-    return typeof result === "string" ? JSON.parse(result) : result;
+    // Results arrive as a string. It is usually a JSON envelope, but a tool
+    // may legitimately return plain text — parsing must not turn that into an
+    // error.
+    if (typeof result !== "string") {
+      return result;
+    }
+    try {
+      return JSON.parse(result);
+    } catch {
+      return result;
+    }
   })()`;
 }

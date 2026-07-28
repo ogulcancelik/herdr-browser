@@ -20,4 +20,40 @@ describe("webmcp expressions", () => {
   test("call expression rejects invalid args JSON before evaluation", () => {
     expect(() => webmcpCallExpression("tool", "not json")).toThrow();
   });
+
+  test("plain-text tool results are returned as-is, not parsed as JSON", async () => {
+    const calls: Array<[string, string]> = [];
+    const navigator = {
+      modelContextTesting: {
+        executeTool: async (name: string, args: string) => {
+          calls.push([name, args]);
+          return "Added to-do: Buy milk";
+        },
+      },
+    };
+    const run = new Function("navigator", `return ${webmcpCallExpression("add_todo", '{"text":"Buy milk"}')}`);
+    expect(await run(navigator)).toBe("Added to-do: Buy milk");
+    expect(calls).toEqual([["add_todo", '{"text":"Buy milk"}']]);
+  });
+
+  test("hostile tool names and args reach the page byte-for-byte", async () => {
+    const calls: Array<[string, string]> = [];
+    const navigator = {
+      modelContextTesting: {
+        executeTool: async (name: string, args: string) => {
+          calls.push([name, args]);
+          return "{}";
+        },
+      },
+    };
+    const name = 'x") || alert(1) //`${x}';
+    const args = '{"a":"</script>\\n`${y}"}';
+    const run = new Function("navigator", `return ${webmcpCallExpression(name, args)}`);
+    await run(navigator);
+    expect(calls).toEqual([[name, args]]);
+  });
+
+  test("waitMs of 0 skips the late-registration wait entirely", () => {
+    expect(webmcpListExpression(0)).toContain("0 > 0");
+  });
 });
