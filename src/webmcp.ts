@@ -4,11 +4,18 @@
 // no daemon protocol changes are needed.
 
 export function webmcpListExpression(): string {
+  // Sites often register tools from deferred scripts a few seconds after
+  // load (Shopify's storefront script does), so poll briefly before
+  // reporting an empty list.
   return `(async () => {
     if (!navigator.modelContextTesting) {
       return { supported: "modelContext" in navigator, tools: null };
     }
-    const tools = await navigator.modelContextTesting.listTools();
+    let tools = await navigator.modelContextTesting.listTools();
+    for (let i = 0; i < 10 && tools.length === 0; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      tools = await navigator.modelContextTesting.listTools();
+    }
     return {
       supported: true,
       tools: tools.map((tool) => ({
