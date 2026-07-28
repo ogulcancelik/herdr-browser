@@ -100,8 +100,13 @@ async function main() {
   }
 
   if (args.command === "webmcp-call") {
-    const [name, argsJson] = args.positionals;
+    const [name, argsJson, url] = args.positionals;
     requireArg(name, "missing tool name");
+    // Navigating here saves the caller a separate open round trip, which
+    // dominates the cost when an agent drives this one command at a time.
+    if (url) {
+      await openUrl(url);
+    }
     console.log(JSON.stringify(await evalExpression(webmcpCallExpression(name, argsJson ?? "{}")), null, 2));
     return;
   }
@@ -275,7 +280,7 @@ Usage:
   herdr-browser press [selector] <key>
   herdr-browser wait <expression> [timeoutMs]
   herdr-browser webmcp-tools [url]
-  herdr-browser webmcp-call <name> [argsJson]
+  herdr-browser webmcp-call <name> [argsJson] [url]
   herdr-browser text
   herdr-browser console
   herdr-browser metrics
