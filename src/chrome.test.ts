@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 
-import { attachChrome, configuredCdpPort, hasChromeExited } from "./chrome";
+import { attachChrome, configuredAudioEnabled, configuredCdpPort, hasChromeExited } from "./chrome";
 
 test("signal-terminated Chrome is already exited", () => {
   expect(hasChromeExited({ exitCode: null, signalCode: "SIGTERM" })).toBe(true);
@@ -16,6 +16,12 @@ test("configuredCdpPort accepts a valid loopback debugging port", () => {
 test("configuredCdpPort rejects invalid ports", () => {
   expect(() => configuredCdpPort({ HERDR_BROWSER_CDP_PORT: "0" })).toThrow("invalid HERDR_BROWSER_CDP_PORT");
   expect(() => configuredCdpPort({ HERDR_BROWSER_CDP_PORT: "9222/path" })).toThrow("invalid HERDR_BROWSER_CDP_PORT");
+});
+
+test("configuredAudioEnabled only enables explicit audio output", () => {
+  expect(configuredAudioEnabled({ HERDR_BROWSER_AUDIO_ENABLED: "1" })).toBe(true);
+  expect(configuredAudioEnabled({ HERDR_BROWSER_AUDIO_ENABLED: "0" })).toBe(false);
+  expect(configuredAudioEnabled({})).toBe(false);
 });
 
 test("attachChrome discovers an external browser without taking ownership", async () => {

@@ -14,12 +14,16 @@ test("browser toolbar renders tabs above navigation and URL controls", () => {
     input: { focused: false, value: "", selectedAll: false },
     tabs,
   });
-  const [tabRow, controlRow] = toolbar.text.split("\r\n");
+  const [styledTabRow, styledControlRow] = toolbar.text.split("\r\n");
+  const tabRow = styledTabRow.replace(/\x1b\[[0-9;]*m/g, "");
+  const controlRow = styledControlRow.replace(/\x1b\[[0-9;]*m/g, "");
 
-  expect(tabRow).toContain("[1* First][x]");
-  expect(tabRow).toContain("[2 Second][x]");
-  expect(tabRow).toContain("[+]");
-  expect(controlRow).toContain("[<] [>] [R] [Stop] [-] [+] https://one.test");
+  expect(tabRow).toContain(" 1 First x ");
+  expect(tabRow).toContain(" 2 Second x ");
+  expect(tabRow).toContain(" + ");
+  expect(styledTabRow).toContain("\x1b[48;2;137;180;250m");
+  expect(controlRow).toContain(" <   >   R   S   -   +    https://one.test");
+  expect(styledControlRow).toContain("\x1b[48;2;31;32;42m");
   expect(tabRow).toHaveLength(100);
   expect(controlRow).toHaveLength(100);
 });

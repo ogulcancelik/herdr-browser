@@ -156,6 +156,7 @@ Example configuration:
   "linkOpenPlacement": "split",
   "splitDirection": "right",
   "focusOnOpen": true,
+  "audioEnabled": false,
   "browserZoom": 1.25,
   "showDiagnostics": false,
   "captureScale": 1,
@@ -175,6 +176,10 @@ does not change browser zoom.
 
 `showDiagnostics` reserves a bottom status row with stream and viewport metrics.
 It defaults to `false` and is intended for performance debugging.
+
+`audioEnabled` routes browser audio through the host's normal output device and
+defaults to `false`. Site autoplay policies still apply, so some pages require
+an initial click before playback begins.
 
 `captureScale` reduces the captured frame size from `0.1` through `1` and
 defaults to `1`. Frames are captured at full device pixels, so a HiDPI display

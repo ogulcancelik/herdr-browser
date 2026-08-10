@@ -69,7 +69,7 @@ export async function launchChrome(): Promise<ChromeInstance> {
     "--disable-smooth-scrolling",
     "--disable-sync",
     "--metrics-recording-only",
-    "--mute-audio",
+    ...(configuredAudioEnabled() ? [] : ["--mute-audio"]),
     "about:blank",
   ], {
     stdio: ["ignore", "ignore", "pipe"],
@@ -144,6 +144,10 @@ export function configuredCdpPort(env: NodeJS.ProcessEnv = process.env): number 
     throw new Error(`invalid HERDR_BROWSER_CDP_PORT: ${raw}`);
   }
   return port;
+}
+
+export function configuredAudioEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.HERDR_BROWSER_AUDIO_ENABLED === "1";
 }
 
 function createStderrRingBuffer(maxLines: number): { append: (chunk: string) => void; snapshot: () => string } {

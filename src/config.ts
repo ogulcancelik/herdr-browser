@@ -25,6 +25,7 @@ export type BrowserPluginConfig = {
   splitDirection: "right" | "down";
   focusOnOpen: boolean;
   showDiagnostics: boolean;
+  audioEnabled: boolean;
   browserZoom: number;
   captureBackend: CaptureBackend;
   captureScale: number;
@@ -40,6 +41,7 @@ const DEFAULT_CONFIG: BrowserPluginConfig = {
   splitDirection: "right",
   focusOnOpen: true,
   showDiagnostics: false,
+  audioEnabled: false,
   browserZoom: DEFAULT_BROWSER_ZOOM,
   captureBackend: DEFAULT_CAPTURE_BACKEND,
   captureScale: DEFAULT_CAPTURE_SCALE,
@@ -77,6 +79,9 @@ export function normalizeConfig(raw: unknown): BrowserPluginConfig {
     showDiagnostics: typeof source.showDiagnostics === "boolean"
       ? source.showDiagnostics
       : DEFAULT_CONFIG.showDiagnostics,
+    audioEnabled: typeof source.audioEnabled === "boolean"
+      ? source.audioEnabled
+      : DEFAULT_CONFIG.audioEnabled,
     browserZoom: configuredBrowserZoom(source),
     captureBackend: parseCaptureBackend(source.captureBackend),
     captureScale: validCaptureScale(source.captureScale)
@@ -106,6 +111,11 @@ export function applyBrowserConfigEnv(
   env.HERDR_BROWSER_CAPTURE_SCALE = String(config.captureScale);
   env.HERDR_BROWSER_SCREENCAST_EVERY_NTH_FRAME = String(config.screencastEveryNthFrame);
   env.HERDR_BROWSER_SCREENCAST_POLL_MS = String(config.screencastPollMs);
+  if (config.audioEnabled) {
+    env.HERDR_BROWSER_AUDIO_ENABLED = "1";
+  } else {
+    delete env.HERDR_BROWSER_AUDIO_ENABLED;
+  }
   if (config.profileRoot) {
     env.HERDR_BROWSER_PROFILE_ROOT = config.profileRoot;
   } else {

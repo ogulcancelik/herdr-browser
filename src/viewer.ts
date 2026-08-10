@@ -817,6 +817,9 @@ async function dispatchToolbarAction(
     } else if (action.kind === "new-tab") {
       await createTab();
     } else if (action.kind === "close-tab") {
+      if (current.tabs.length === 1) {
+        await cleanupAndExit(context, 0);
+      }
       await closeTab(action.targetId);
     } else {
       await switchTab(action.targetId);
@@ -1418,6 +1421,8 @@ export function renderToolbar(options: {
 } {
   const tabParts: string[] = [];
   const controlParts: string[] = [];
+  const tabStyles: Array<{ startColumn: number; endColumn: number; active: boolean }> = [];
+  const controlStyles: Array<{ startColumn: number; endColumn: number }> = [];
   const actions: ToolbarLayout["actions"] = [];
   let tabColumn = 1;
   let controlColumn = 1;
@@ -1449,7 +1454,7 @@ export function renderToolbar(options: {
     }
   };
 
-  const newTabWidth = 4;
+  const newTabWidth = 3;
   const maxTabEnd = Math.max(1, options.columns - newTabWidth);
   const range = visibleTabRange(options.tabs, maxTabEnd);
   if (range.start > 0) {
@@ -1459,7 +1464,8 @@ export function renderToolbar(options: {
   for (let index = range.start; index <= range.end; index += 1) {
     const tab = options.tabs[index];
     const label = tabButtonLabel(tab, index);
-    const closeLabel = "[x]";
+    const tabStart = tabColumn + (tabColumn > 1 ? 1 : 0);
+    const closeLabel = " x ";
     addButton(1, tabParts, label, { kind: "switch-tab", targetId: tab.targetId });
     const closeStart = tabColumn;
     tabParts.push(closeLabel);
@@ -1470,6 +1476,11 @@ export function renderToolbar(options: {
       endColumn: tabColumn - 1,
       action: { kind: "close-tab", targetId: tab.targetId },
     });
+    tabStyles.push({
+      startColumn: tabStart,
+      endColumn: tabColumn - 1,
+      active: tab.active,
+    });
   }
   if (range.end < options.tabs.length - 1) {
     if (tabColumn > 1) {
@@ -1479,23 +1490,41 @@ export function renderToolbar(options: {
     tabParts.push("[..]");
     tabColumn += 4;
   }
-  addButton(1, tabParts, "[+]", { kind: "new-tab" });
+  const newTabStart = tabColumn + (tabColumn > 1 ? 1 : 0);
+  addButton(1, tabParts, " + ", { kind: "new-tab" });
+  tabStyles.push({
+    startColumn: newTabStart,
+    endColumn: tabColumn - 1,
+    active: false,
+  });
 
-  addButton(2, controlParts, "[<]", { kind: "back" });
-  addButton(2, controlParts, "[>]", { kind: "forward" });
-  addButton(2, controlParts, "[R]", { kind: "reload" });
-  addButton(2, controlParts, "[Stop]", { kind: "stop" });
-  addButton(2, controlParts, "[-]", { kind: "zoom-out" });
-  addButton(2, controlParts, "[+]", { kind: "zoom-in" });
+  const addControl = (label: string, action: ToolbarAction) => {
+    const startColumn = controlColumn + (controlColumn > 1 ? 1 : 0);
+    addButton(2, controlParts, label, action);
+    controlStyles.push({ startColumn, endColumn: controlColumn - 1 });
+  };
+  addControl(" < ", { kind: "back" });
+  addControl(" > ", { kind: "forward" });
+  addControl(" R ", { kind: "reload" });
+  addControl(" S ", { kind: "stop" });
+  addControl(" - ", { kind: "zoom-out" });
+  addControl(" + ", { kind: "zoom-in" });
 
-  controlParts.push(" ");
-  controlColumn += 1;
+  controlParts.push("  ");
+  controlColumn += 2;
   const urlStartColumn = controlColumn;
   const value = options.input.focused
-    ? `${options.input.value}${options.input.selectedAll ? " <all>" : "_"}`
+    ? `${options.input.value}${options.input.selectedAll ? "" : "_"}`
     : options.url;
+  const controlRow = `${controlParts.join("")} ${value}`;
   return {
-    text: `${statusText(tabParts.join(""), options.columns)}\r\n${statusText(`${controlParts.join("")}${value}`, options.columns)}`,
+    text: `${styledTabRow(tabParts.join(""), options.columns, tabStyles)}\r\n${styledControlRow(
+      controlRow,
+      options.columns,
+      controlStyles,
+      urlStartColumn,
+      options.input.focused,
+    )}`,
     layout: {
       actions,
       urlRow: 2,
@@ -1546,10 +1575,81 @@ export function pageRows(totalRows: number, showDiagnostics: boolean): number {
 }
 
 function tabButtonLabel(tab: BrowserTabInfo, index: number): string {
-  const marker = tab.active ? "*" : "";
   const rawLabel = tab.title || tab.url || "blank";
   const label = compactText(rawLabel, 14);
-  return `[${index + 1}${marker} ${label}]`;
+  return ` ${index + 1} ${label}`;
+}
+
+function styledTabRow(
+  value: string,
+  columns: number,
+  spans: Array<{ startColumn: number; endColumn: number; active: boolean }>,
+): string {
+  const base = "\x1b[48;2;20;20;29m\x1b[38;2;139;143;164m";
+  const active = "\x1b[48;2;137;180;250m\x1b[38;2;20;22;30m";
+  const inactive = "\x1b[48;2;38;38;52m\x1b[38;2;218;221;236m";
+  const reset = "\x1b[0m";
+  const plain = toolbarRowText(value, columns);
+  let output = base;
+  let nextColumn = 1;
+
+  for (const span of spans) {
+    const start = Math.max(nextColumn, Math.min(columns + 1, span.startColumn));
+    const end = Math.max(start - 1, Math.min(columns, span.endColumn));
+    output += plain.slice(nextColumn - 1, start - 1);
+    if (end >= start) {
+      output += span.active ? active : inactive;
+      output += plain.slice(start - 1, end);
+      output += base;
+      nextColumn = end + 1;
+    }
+  }
+  output += plain.slice(nextColumn - 1);
+  return `${output}${reset}`;
+}
+
+function toolbarRowText(value: string, columns: number): string {
+  const sanitized = value.replace(/[\x00-\x1f\x7f-\x9f]+/g, " ");
+  const width = Math.max(0, columns);
+  return sanitized.slice(0, width).padEnd(width, " ");
+}
+
+function styledControlRow(
+  value: string,
+  columns: number,
+  buttons: Array<{ startColumn: number; endColumn: number }>,
+  urlStartColumn: number,
+  focused: boolean,
+): string {
+  const base = "\x1b[48;2;16;16;23m\x1b[38;2;145;149;170m";
+  const button = "\x1b[48;2;38;39;50m\x1b[38;2;225;228;240m";
+  const url = focused
+    ? "\x1b[48;2;45;51;72m\x1b[38;2;164;200;255m"
+    : "\x1b[48;2;31;32;42m\x1b[38;2;218;221;234m";
+  const reset = "\x1b[0m";
+  const plain = toolbarRowText(value, columns);
+  let output = base;
+  let nextColumn = 1;
+
+  for (const span of buttons) {
+    const start = Math.max(nextColumn, Math.min(columns + 1, span.startColumn));
+    const end = Math.max(start - 1, Math.min(columns, span.endColumn));
+    output += plain.slice(nextColumn - 1, start - 1);
+    if (end >= start) {
+      output += button;
+      output += plain.slice(start - 1, end);
+      output += base;
+      nextColumn = end + 1;
+    }
+  }
+
+  const urlStart = Math.max(nextColumn, Math.min(columns + 1, urlStartColumn));
+  output += plain.slice(nextColumn - 1, urlStart - 1);
+  if (urlStart <= columns) {
+    output += url;
+    output += plain.slice(urlStart - 1);
+  }
+  return `${output}${reset}`;
 }
 
 function compactText(value: string, maxLength: number): string {

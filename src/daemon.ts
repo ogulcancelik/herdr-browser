@@ -51,6 +51,7 @@ import { configuredScreencastEveryNthFrame } from "./screencastCadence";
 import { daemonStateFile, ensurePrivateParentDir } from "./paths";
 import { DEFAULT_DEVICE_SCALE_FACTOR, validDeviceScaleFactor } from "./deviceScale";
 import { SerialQueue } from "./serialQueue";
+import { configuredAudioEnabled } from "./chrome";
 import {
   PaneGraphicsStream,
   pngSizeFromBuffer,
@@ -712,6 +713,7 @@ async function main() {
       profileDir: runtime.chrome.profileDir || undefined,
       chromePid: runtime.chrome.process?.pid ?? null,
       attachedCdpPort: runtime.chrome.external ? runtime.chrome.port : null,
+      audioEnabled: configuredAudioEnabled(),
     };
     await ensurePrivateParentDir(stateFile);
     await writeFile(stateFile, `${JSON.stringify(state, null, 2)}\n`, {

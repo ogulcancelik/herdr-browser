@@ -19,6 +19,7 @@ export type DaemonState = {
   profileDir?: string;
   chromePid?: number | null;
   attachedCdpPort?: number | null;
+  audioEnabled?: boolean;
 };
 
 export type DaemonHealth = {

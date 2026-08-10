@@ -62,6 +62,22 @@ test("daemon attachment must match the configured CDP port", () => {
   }
 });
 
+test("daemon audio mode must match the configured output mode", () => {
+  const previous = process.env.HERDR_BROWSER_AUDIO_ENABLED;
+  process.env.HERDR_BROWSER_AUDIO_ENABLED = "1";
+  try {
+    expect(daemonConfigMatches({ ...state, audioEnabled: true })).toBe(true);
+    expect(daemonConfigMatches({ ...state, audioEnabled: false })).toBe(false);
+    expect(daemonConfigMatches({ ...state, audioEnabled: undefined })).toBe(false);
+  } finally {
+    if (previous === undefined) {
+      delete process.env.HERDR_BROWSER_AUDIO_ENABLED;
+    } else {
+      process.env.HERDR_BROWSER_AUDIO_ENABLED = previous;
+    }
+  }
+});
+
 test("automation discovery does not start a missing daemon", async () => {
   const previous = process.env.HERDR_BROWSER_DAEMON_STATE;
   process.env.HERDR_BROWSER_DAEMON_STATE = `/tmp/herdr-browser-missing-${crypto.randomUUID()}.json`;
