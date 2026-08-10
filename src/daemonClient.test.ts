@@ -46,6 +46,22 @@ test("daemon profile must match the configured per-session directory", () => {
   expect(daemonConfigMatches({ ...state, profileDir: undefined })).toBe(false);
 });
 
+test("daemon attachment must match the configured CDP port", () => {
+  const previous = process.env.HERDR_BROWSER_CDP_PORT;
+  process.env.HERDR_BROWSER_CDP_PORT = "9222";
+  try {
+    expect(daemonConfigMatches({ ...state, profileDir: undefined, attachedCdpPort: 9222 })).toBe(true);
+    expect(daemonConfigMatches({ ...state, profileDir: undefined, attachedCdpPort: 9333 })).toBe(false);
+    expect(daemonConfigMatches({ ...state, profileDir: undefined, attachedCdpPort: null })).toBe(false);
+  } finally {
+    if (previous === undefined) {
+      delete process.env.HERDR_BROWSER_CDP_PORT;
+    } else {
+      process.env.HERDR_BROWSER_CDP_PORT = previous;
+    }
+  }
+});
+
 test("automation discovery does not start a missing daemon", async () => {
   const previous = process.env.HERDR_BROWSER_DAEMON_STATE;
   process.env.HERDR_BROWSER_DAEMON_STATE = `/tmp/herdr-browser-missing-${crypto.randomUUID()}.json`;

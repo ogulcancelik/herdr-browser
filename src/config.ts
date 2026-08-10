@@ -31,6 +31,7 @@ export type BrowserPluginConfig = {
   screencastEveryNthFrame: 1 | 2;
   screencastPollMs: number;
   profileRoot: string | null;
+  cdpPort: number | null;
 };
 
 const DEFAULT_CONFIG: BrowserPluginConfig = {
@@ -44,6 +45,7 @@ const DEFAULT_CONFIG: BrowserPluginConfig = {
   screencastEveryNthFrame: DEFAULT_SCREENCAST_EVERY_NTH_FRAME,
   screencastPollMs: DEFAULT_SCREENCAST_POLL_MS,
   profileRoot: null,
+  cdpPort: null,
 };
 const configWriteQueue = new SerialQueue();
 
@@ -87,6 +89,7 @@ export function normalizeConfig(raw: unknown): BrowserPluginConfig {
     profileRoot: typeof source.profileRoot === "string" && source.profileRoot.trim().length > 0
       ? source.profileRoot.trim()
       : DEFAULT_CONFIG.profileRoot,
+    cdpPort: validPort(source.cdpPort) ? source.cdpPort : DEFAULT_CONFIG.cdpPort,
   };
 }
 
@@ -102,6 +105,9 @@ export function applyBrowserConfigEnv(
     env.HERDR_BROWSER_PROFILE_ROOT = config.profileRoot;
   } else {
     delete env.HERDR_BROWSER_PROFILE_ROOT;
+  }
+  if (config.cdpPort) {
+    env.HERDR_BROWSER_CDP_PORT = String(config.cdpPort);
   }
 }
 
@@ -178,4 +184,8 @@ function parseDirection(value: unknown): BrowserPluginConfig["splitDirection"] {
     return value;
   }
   return DEFAULT_CONFIG.splitDirection;
+}
+
+function validPort(value: unknown): value is number {
+  return Number.isInteger(value) && (value as number) >= 1 && (value as number) <= 65_535;
 }

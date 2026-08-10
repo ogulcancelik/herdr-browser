@@ -1095,7 +1095,7 @@ export async function automationDescriptor(
       : null,
     url: info.url,
     title: info.title,
-    chrome_pid: session.chrome.process.pid ?? null,
+    chrome_pid: session.chrome.process?.pid ?? null,
     chrome_executable: session.chrome.executable,
     chrome_profile_dir: session.chrome.profileDir,
     viewport,

@@ -18,6 +18,7 @@ export type DaemonState = {
   screencastEveryNthFrame?: 1 | 2;
   profileDir?: string;
   chromePid?: number | null;
+  attachedCdpPort?: number | null;
 };
 
 export type DaemonHealth = {

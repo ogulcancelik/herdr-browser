@@ -48,7 +48,7 @@ import { startCdpViewGateway, type CdpViewGateway } from "./cdpGateway";
 import { configuredCaptureBackend } from "./captureBackend";
 import { reapStaleChrome } from "./staleChrome";
 import { configuredScreencastEveryNthFrame } from "./screencastCadence";
-import { chromeProfileDir, daemonStateFile, ensurePrivateParentDir } from "./paths";
+import { daemonStateFile, ensurePrivateParentDir } from "./paths";
 import { DEFAULT_DEVICE_SCALE_FACTOR, validDeviceScaleFactor } from "./deviceScale";
 import { SerialQueue } from "./serialQueue";
 import {
@@ -233,7 +233,7 @@ async function main() {
     console.error("herdr-browser daemon: browser CDP connection closed unexpectedly", error?.message ?? "");
     void shutdown(1);
   });
-  runtime.chrome.process.once("exit", (code, signal) => {
+  runtime.chrome.process?.once("exit", (code, signal) => {
     if (shuttingDown) {
       return;
     }
@@ -260,7 +260,7 @@ async function main() {
           return json({
             ok: true,
             pid: process.pid,
-            chrome_pid: runtime.chrome.process.pid ?? null,
+            chrome_pid: runtime.chrome.process?.pid ?? null,
             views: views.size,
           } satisfies DaemonHealth);
         }
@@ -365,7 +365,7 @@ async function main() {
           return json({
             ok: true,
             pid: process.pid,
-            chrome_pid: session.chrome.process.pid ?? null,
+            chrome_pid: session.chrome.process?.pid ?? null,
             chrome_executable: session.chrome.executable,
             chrome_cdp_port: session.chrome.port,
             url: info.url,
@@ -709,8 +709,9 @@ async function main() {
       startedAt: new Date().toISOString(),
       captureBackend: configuredCaptureBackend(),
       screencastEveryNthFrame: configuredScreencastEveryNthFrame(),
-      profileDir: chromeProfileDir(),
-      chromePid: runtime.chrome.process.pid ?? null,
+      profileDir: runtime.chrome.profileDir || undefined,
+      chromePid: runtime.chrome.process?.pid ?? null,
+      attachedCdpPort: runtime.chrome.external ? runtime.chrome.port : null,
     };
     await ensurePrivateParentDir(stateFile);
     await writeFile(stateFile, `${JSON.stringify(state, null, 2)}\n`, {

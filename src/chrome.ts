@@ -19,7 +19,8 @@ export type ChromeInstance = {
   executable: string;
   port: number;
   profileDir: string;
-  process: ChromeProcess;
+  process: ChromeProcess | null;
+  external: boolean;
   browserWebSocketUrl: string;
   /** Recent stderr lines kept for crash diagnostics; bounded, not the full history. */
   recentStderr: () => string;
@@ -31,6 +32,10 @@ type ChromeProcess = ChildProcessByStdio<null, null, Readable>;
 const STDERR_RING_BUFFER_MAX_LINES = 20;
 
 export async function launchChrome(): Promise<ChromeInstance> {
+  const externalPort = configuredCdpPort();
+  if (externalPort !== null) {
+    return await attachChrome(externalPort);
+  }
   const executable = await findChromeExecutable();
   const port = await findFreePort();
   const profileDir = chromeProfileDir();
@@ -102,10 +107,43 @@ export async function launchChrome(): Promise<ChromeInstance> {
     port,
     profileDir,
     process: chrome,
+    external: false,
     browserWebSocketUrl,
     recentStderr: () => stderrRing.snapshot(),
     close,
   };
+}
+
+export async function attachChrome(port: number): Promise<ChromeInstance> {
+  if (!Number.isInteger(port) || port < 1 || port > 65_535) {
+    throw new Error(`invalid CDP port: ${port}`);
+  }
+  const browserWebSocketUrl = await browserWebSocketUrlAt(port);
+  return {
+    executable: "external-cdp",
+    port,
+    profileDir: "",
+    process: null,
+    external: true,
+    browserWebSocketUrl,
+    recentStderr: () => "",
+    close: async () => {},
+  };
+}
+
+export function configuredCdpPort(env: NodeJS.ProcessEnv = process.env): number | null {
+  const raw = env.HERDR_BROWSER_CDP_PORT?.trim();
+  if (!raw) {
+    return null;
+  }
+  if (!/^[0-9]+$/.test(raw)) {
+    throw new Error(`invalid HERDR_BROWSER_CDP_PORT: ${raw}`);
+  }
+  const port = Number.parseInt(raw, 10);
+  if (port < 1 || port > 65_535) {
+    throw new Error(`invalid HERDR_BROWSER_CDP_PORT: ${raw}`);
+  }
+  return port;
 }
 
 function createStderrRingBuffer(maxLines: number): { append: (chunk: string) => void; snapshot: () => string } {
@@ -246,4 +284,21 @@ async function waitForBrowserWebSocketUrl(
     // attaches a small ring buffer for ongoing crash diagnostics on success.
     chrome.stderr.off("data", onData);
   }
+}
+
+async function browserWebSocketUrlAt(port: number): Promise<string> {
+  let response: Response;
+  try {
+    response = await fetch(`http://127.0.0.1:${port}/json/version`);
+  } catch (error) {
+    throw new Error(`could not connect to Chrome CDP port ${port}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (!response.ok) {
+    throw new Error(`Chrome CDP port ${port} returned HTTP ${response.status}`);
+  }
+  const body = await response.json().catch(() => null) as { webSocketDebuggerUrl?: unknown } | null;
+  if (typeof body?.webSocketDebuggerUrl !== "string" || !body.webSocketDebuggerUrl) {
+    throw new Error(`Chrome CDP port ${port} did not provide webSocketDebuggerUrl`);
+  }
+  return body.webSocketDebuggerUrl;
 }
