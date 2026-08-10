@@ -74,6 +74,14 @@ test("chromeProfileDir appends the session to a configured root", () => {
   })).toBe("/tmp/custom-profiles/browser-2-3310469cdfea");
 });
 
+test("chromeProfileDir uses an exact configured profile directory", () => {
+  expect(chromeProfileDir({
+    HERDR_BROWSER_PROFILE_DIR: "/tmp/exact-profile",
+    HERDR_BROWSER_PROFILE_ROOT: "/tmp/custom-profiles",
+    HERDR_SESSION: "browser-2",
+  })).toBe("/tmp/exact-profile");
+});
+
 test("session path components cannot traverse or alias", () => {
   const root = "/tmp/plugin-state/chrome-profiles/";
   const traversal = chromeProfileDir({

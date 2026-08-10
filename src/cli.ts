@@ -271,6 +271,7 @@ Usage:
 
 Environment:
   HERDR_BROWSER_CHROME  Chrome/Chromium executable path
+  HERDR_BROWSER_PROFILE_DIR  exact Chrome user-data directory
   HERDR_BROWSER_CDP_PORT  attach to Chrome on this loopback CDP port
   HERDR_BROWSER_DAEMON_STATE  daemon state file override
 `);

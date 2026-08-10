@@ -163,6 +163,7 @@ Example configuration:
   "screencastEveryNthFrame": 1,
   "screencastPollMs": 250,
   "profileRoot": "/absolute/path/to/herdr-browser-profiles",
+  "profileDir": null,
   "cdpPort": null
 }
 ```
@@ -195,6 +196,12 @@ isolated by Herdr session. `profileRoot` optionally changes the parent
 directory; the sanitized Herdr session name is still appended to prevent
 Chrome profile-lock conflicts across concurrent sessions. Do not point it at a
 profile currently used by another Chrome process.
+
+`profileDir` selects one exact Chrome user-data directory and takes precedence
+over `profileRoot`. Use it when Herdr should launch and own Chromium with an
+existing profile's cookies and storage. Chrome allows only one process to use a
+profile at a time, so close any Chrome instance using that directory before
+opening a Herdr browser pane.
 
 Set `cdpPort` to attach to an already-running Chrome or Chromium instance on
 `127.0.0.1` instead of launching a plugin-owned browser. Herdr Browser creates

@@ -28,6 +28,10 @@ function herdrPluginStateDir(env: NodeJS.ProcessEnv): string {
 }
 
 export function chromeProfileDir(env: NodeJS.ProcessEnv = process.env): string {
+  const configuredDir = env.HERDR_BROWSER_PROFILE_DIR?.trim();
+  if (configuredDir) {
+    return resolve(configuredDir);
+  }
   const configuredRoot = env.HERDR_BROWSER_PROFILE_ROOT?.trim();
   const root = configuredRoot
     ? resolve(configuredRoot)

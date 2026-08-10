@@ -17,6 +17,7 @@ test("normalizeConfig returns defaults for invalid config", () => {
     screencastEveryNthFrame: 1,
     screencastPollMs: 250,
     profileRoot: null,
+    profileDir: null,
     cdpPort: null,
   });
 });
@@ -33,6 +34,7 @@ test("normalizeConfig accepts supported pane options", () => {
     screencastEveryNthFrame: 2,
     screencastPollMs: 500,
     profileRoot: "/tmp/herdr-browser-profiles",
+    profileDir: "/tmp/exact-browser-profile",
     cdpPort: 9222,
   })).toEqual({
     linkOpenPlacement: "overlay",
@@ -45,6 +47,7 @@ test("normalizeConfig accepts supported pane options", () => {
     screencastEveryNthFrame: 2,
     screencastPollMs: 500,
     profileRoot: "/tmp/herdr-browser-profiles",
+    profileDir: "/tmp/exact-browser-profile",
     cdpPort: 9222,
   });
 });
@@ -59,6 +62,7 @@ test("normalizeConfig ignores unsupported pane options", () => {
     screencastEveryNthFrame: 3,
     screencastPollMs: 10,
     profileRoot: "  ",
+    profileDir: "  ",
     cdpPort: 70000,
   })).toEqual({
     linkOpenPlacement: "split",
@@ -71,6 +75,7 @@ test("normalizeConfig ignores unsupported pane options", () => {
     screencastEveryNthFrame: 1,
     screencastPollMs: 250,
     profileRoot: null,
+    profileDir: null,
     cdpPort: null,
   });
 });
@@ -83,6 +88,7 @@ test("applyBrowserConfigEnv sets daemon configuration before startup", () => {
     browserZoom: 1.5,
     screencastEveryNthFrame: 2,
     profileRoot: "/tmp/herdr-browser-profiles",
+    profileDir: "/tmp/exact-browser-profile",
     cdpPort: 9333,
   }), env);
 
@@ -92,6 +98,7 @@ test("applyBrowserConfigEnv sets daemon configuration before startup", () => {
     HERDR_BROWSER_SCREENCAST_EVERY_NTH_FRAME: "2",
     HERDR_BROWSER_SCREENCAST_POLL_MS: "250",
     HERDR_BROWSER_PROFILE_ROOT: "/tmp/herdr-browser-profiles",
+    HERDR_BROWSER_PROFILE_DIR: "/tmp/exact-browser-profile",
     HERDR_BROWSER_CDP_PORT: "9333",
   });
 });

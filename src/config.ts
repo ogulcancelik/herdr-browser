@@ -31,6 +31,7 @@ export type BrowserPluginConfig = {
   screencastEveryNthFrame: 1 | 2;
   screencastPollMs: number;
   profileRoot: string | null;
+  profileDir: string | null;
   cdpPort: number | null;
 };
 
@@ -45,6 +46,7 @@ const DEFAULT_CONFIG: BrowserPluginConfig = {
   screencastEveryNthFrame: DEFAULT_SCREENCAST_EVERY_NTH_FRAME,
   screencastPollMs: DEFAULT_SCREENCAST_POLL_MS,
   profileRoot: null,
+  profileDir: null,
   cdpPort: null,
 };
 const configWriteQueue = new SerialQueue();
@@ -89,6 +91,9 @@ export function normalizeConfig(raw: unknown): BrowserPluginConfig {
     profileRoot: typeof source.profileRoot === "string" && source.profileRoot.trim().length > 0
       ? source.profileRoot.trim()
       : DEFAULT_CONFIG.profileRoot,
+    profileDir: typeof source.profileDir === "string" && source.profileDir.trim().length > 0
+      ? source.profileDir.trim()
+      : DEFAULT_CONFIG.profileDir,
     cdpPort: validPort(source.cdpPort) ? source.cdpPort : DEFAULT_CONFIG.cdpPort,
   };
 }
@@ -105,6 +110,11 @@ export function applyBrowserConfigEnv(
     env.HERDR_BROWSER_PROFILE_ROOT = config.profileRoot;
   } else {
     delete env.HERDR_BROWSER_PROFILE_ROOT;
+  }
+  if (config.profileDir) {
+    env.HERDR_BROWSER_PROFILE_DIR = config.profileDir;
+  } else {
+    delete env.HERDR_BROWSER_PROFILE_DIR;
   }
   if (config.cdpPort) {
     env.HERDR_BROWSER_CDP_PORT = String(config.cdpPort);
