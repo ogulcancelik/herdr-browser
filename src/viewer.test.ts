@@ -21,7 +21,7 @@ test("browser toolbar renders tabs above navigation and URL controls", () => {
   expect(tabRow).toContain(" 1 First \uea76 ");
   expect(tabRow).toContain(" 2 Second \uea76 ");
   expect(tabRow).toContain(" \uea60 ");
-  expect(styledTabRow).toContain("\x1b[48;2;137;180;250m");
+  expect(styledTabRow).toContain("\x1b[48;2;203;166;247m");
   expect(controlRow).toContain(" \uea9b   \uea9c   \ueb37   \ueba5   \ueb82   \ueb81  \ueaae https://one.test");
   expect(styledControlRow).toContain("\x1b[48;2;31;32;42m");
   expect(tabRow).toHaveLength(100);

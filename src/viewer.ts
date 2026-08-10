@@ -1597,7 +1597,7 @@ function styledTabRow(
   spans: Array<{ startColumn: number; endColumn: number; active: boolean }>,
 ): string {
   const base = "\x1b[48;2;20;20;29m\x1b[38;2;139;143;164m";
-  const active = "\x1b[48;2;137;180;250m\x1b[38;2;20;22;30m";
+  const active = "\x1b[48;2;203;166;247m\x1b[38;2;20;22;30m";
   const inactive = "\x1b[48;2;38;38;52m\x1b[38;2;218;221;236m";
   const reset = "\x1b[0m";
   const plain = toolbarRowText(value, columns);
