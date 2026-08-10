@@ -1419,6 +1419,17 @@ export function renderToolbar(options: {
   text: string;
   layout: ToolbarLayout;
 } {
+  const icons = {
+    add: "\uea60",
+    close: "\uea76",
+    back: "\uea9b",
+    forward: "\uea9c",
+    browser: "\ueaae",
+    refresh: "\ueb37",
+    stop: "\ueba5",
+    zoomIn: "\ueb81",
+    zoomOut: "\ueb82",
+  } as const;
   const tabParts: string[] = [];
   const controlParts: string[] = [];
   const tabStyles: Array<{ startColumn: number; endColumn: number; active: boolean }> = [];
@@ -1465,7 +1476,7 @@ export function renderToolbar(options: {
     const tab = options.tabs[index];
     const label = tabButtonLabel(tab, index);
     const tabStart = tabColumn + (tabColumn > 1 ? 1 : 0);
-    const closeLabel = " x ";
+    const closeLabel = ` ${icons.close} `;
     addButton(1, tabParts, label, { kind: "switch-tab", targetId: tab.targetId });
     const closeStart = tabColumn;
     tabParts.push(closeLabel);
@@ -1491,7 +1502,7 @@ export function renderToolbar(options: {
     tabColumn += 4;
   }
   const newTabStart = tabColumn + (tabColumn > 1 ? 1 : 0);
-  addButton(1, tabParts, " + ", { kind: "new-tab" });
+  addButton(1, tabParts, ` ${icons.add} `, { kind: "new-tab" });
   tabStyles.push({
     startColumn: newTabStart,
     endColumn: tabColumn - 1,
@@ -1503,12 +1514,12 @@ export function renderToolbar(options: {
     addButton(2, controlParts, label, action);
     controlStyles.push({ startColumn, endColumn: controlColumn - 1 });
   };
-  addControl(" < ", { kind: "back" });
-  addControl(" > ", { kind: "forward" });
-  addControl(" R ", { kind: "reload" });
-  addControl(" S ", { kind: "stop" });
-  addControl(" - ", { kind: "zoom-out" });
-  addControl(" + ", { kind: "zoom-in" });
+  addControl(` ${icons.back} `, { kind: "back" });
+  addControl(` ${icons.forward} `, { kind: "forward" });
+  addControl(` ${icons.refresh} `, { kind: "reload" });
+  addControl(` ${icons.stop} `, { kind: "stop" });
+  addControl(` ${icons.zoomOut} `, { kind: "zoom-out" });
+  addControl(` ${icons.zoomIn} `, { kind: "zoom-in" });
 
   controlParts.push("  ");
   controlColumn += 2;
@@ -1516,7 +1527,7 @@ export function renderToolbar(options: {
   const value = options.input.focused
     ? `${options.input.value}${options.input.selectedAll ? "" : "_"}`
     : options.url;
-  const controlRow = `${controlParts.join("")} ${value}`;
+  const controlRow = `${controlParts.join("")} ${icons.browser} ${value}`;
   return {
     text: `${styledTabRow(tabParts.join(""), options.columns, tabStyles)}\r\n${styledControlRow(
       controlRow,

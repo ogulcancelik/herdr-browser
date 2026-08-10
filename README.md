@@ -25,6 +25,7 @@ preview local development servers without leaving the terminal.
 - Bun
 - Google Chrome or Chromium
 - A Kitty graphics-compatible terminal such as Ghostty, kitty, or WezTerm
+- A Nerd Font for browser toolbar icons
 
 Enable Herdr's experimental graphics support in your Herdr configuration:
 
