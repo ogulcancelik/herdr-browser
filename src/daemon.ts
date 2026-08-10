@@ -9,6 +9,7 @@ import {
   consoleEntries,
   clickMouse,
   captureFrameData,
+  captureScreenshotData,
   cachedPageInfo,
   cachedTabs,
   closeTab,
@@ -381,17 +382,19 @@ async function main() {
           if (!body.targetId) {
             return json({ ok: false, error: "missing targetId" }, 400);
           }
-          return json(await activeSession(async () => ({
-            ok: true,
-            ...await switchTab(session, body.targetId as string),
-          } satisfies TabResponse)));
+          return json(await activeSession(async () => {
+            const result = await switchTab(session, body.targetId as string);
+            await view.graphicsStream?.refresh();
+            return { ok: true, ...result } satisfies TabResponse;
+          }));
         }
 
         if (request.method === "POST" && url.pathname === "/tabs") {
-          return json(await activeSession(async () => ({
-            ok: true,
-            ...await createTab(session),
-          } satisfies TabResponse)), 201);
+          return json(await activeSession(async () => {
+            const result = await createTab(session);
+            await view.graphicsStream?.refresh();
+            return { ok: true, ...result } satisfies TabResponse;
+          }), 201);
         }
 
         if (request.method === "POST" && url.pathname === "/tabs/close") {
@@ -399,10 +402,11 @@ async function main() {
           if (!body.targetId) {
             return json({ ok: false, error: "missing targetId" }, 400);
           }
-          return json(await activeSession(async () => ({
-            ok: true,
-            ...await closeTab(session, body.targetId as string),
-          } satisfies TabResponse)));
+          return json(await activeSession(async () => {
+            const result = await closeTab(session, body.targetId as string);
+            await view.graphicsStream?.refresh();
+            return { ok: true, ...result } satisfies TabResponse;
+          }));
         }
 
         if (request.method === "GET" && url.pathname === "/automation") {
@@ -422,7 +426,11 @@ async function main() {
           if (!body.url) {
             return json({ ok: false, error: "missing url" }, 400);
           }
-          const result = await activeSession(() => navigate(session, body.url as string));
+          const result = await activeSession(async () => {
+            const navigation = await navigate(session, body.url as string);
+            await view.graphicsStream?.refresh();
+            return navigation;
+          });
           return json({
             ok: true,
             url: result.url,
@@ -433,19 +441,39 @@ async function main() {
         }
 
         if (request.method === "POST" && url.pathname === "/back") {
-          return json(await activeSession(async () => ({ ok: true, ...await goBack(session) } satisfies NavigationResponse)));
+          return json(await activeSession(async () => {
+            const result = await goBack(session);
+            if (result.navigated) {
+              await view.graphicsStream?.refresh();
+            }
+            return { ok: true, ...result } satisfies NavigationResponse;
+          }));
         }
 
         if (request.method === "POST" && url.pathname === "/forward") {
-          return json(await activeSession(async () => ({ ok: true, ...await goForward(session) } satisfies NavigationResponse)));
+          return json(await activeSession(async () => {
+            const result = await goForward(session);
+            if (result.navigated) {
+              await view.graphicsStream?.refresh();
+            }
+            return { ok: true, ...result } satisfies NavigationResponse;
+          }));
         }
 
         if (request.method === "POST" && url.pathname === "/reload") {
-          return json(await activeSession(async () => ({ ok: true, ...await reloadPage(session) } satisfies NavigationResponse)));
+          return json(await activeSession(async () => {
+            const result = await reloadPage(session);
+            await view.graphicsStream?.refresh();
+            return { ok: true, ...result } satisfies NavigationResponse;
+          }));
         }
 
         if (request.method === "POST" && url.pathname === "/stop-loading") {
-          return json(await activeSession(async () => ({ ok: true, ...await stopLoading(session) } satisfies NavigationResponse)));
+          return json(await activeSession(async () => {
+            const result = await stopLoading(session);
+            await view.graphicsStream?.refresh();
+            return { ok: true, ...result } satisfies NavigationResponse;
+          }));
         }
 
         if (request.method === "POST" && url.pathname === "/eval") {
@@ -837,6 +865,10 @@ class ActiveGraphicsStream {
 
   update(request: GraphicsStreamRequest): void {
     this.placement = request.placement;
+  }
+
+  async refresh(): Promise<void> {
+    await this.sendBase64Frame(await captureScreenshotData(this.session));
   }
 
   async sendBase64Frame(data: string): Promise<void> {

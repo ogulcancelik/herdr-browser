@@ -1521,13 +1521,13 @@ export function renderToolbar(options: {
   addControl(` ${icons.zoomOut} `, { kind: "zoom-out" });
   addControl(` ${icons.zoomIn} `, { kind: "zoom-in" });
 
-  controlParts.push("  ");
-  controlColumn += 2;
+  controlParts.push(" ");
+  controlColumn += 1;
   const urlStartColumn = controlColumn;
   const value = options.input.focused
     ? `${options.input.value}${options.input.selectedAll ? "" : "_"}`
     : options.url;
-  const controlRow = `${controlParts.join("")} ${icons.browser} ${value}`;
+  const controlRow = `${controlParts.join("")}${icons.browser} ${value}`;
   return {
     text: `${styledTabRow(tabParts.join(""), options.columns, tabStyles)}\r\n${styledControlRow(
       controlRow,
