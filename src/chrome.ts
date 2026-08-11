@@ -30,6 +30,7 @@ export type ChromeInstance = {
 type ChromeProcess = ChildProcessByStdio<null, null, Readable>;
 
 const STDERR_RING_BUFFER_MAX_LINES = 20;
+const CDP_DISCOVERY_TIMEOUT_MS = 10_000;
 
 export async function launchChrome(): Promise<ChromeInstance> {
   const externalPort = configuredCdpPort();
@@ -114,11 +115,14 @@ export async function launchChrome(): Promise<ChromeInstance> {
   };
 }
 
-export async function attachChrome(port: number): Promise<ChromeInstance> {
+export async function attachChrome(
+  port: number,
+  discoveryTimeoutMs = CDP_DISCOVERY_TIMEOUT_MS,
+): Promise<ChromeInstance> {
   if (!Number.isInteger(port) || port < 1 || port > 65_535) {
     throw new Error(`invalid CDP port: ${port}`);
   }
-  const browserWebSocketUrl = await browserWebSocketUrlAt(port);
+  const browserWebSocketUrl = await browserWebSocketUrlAt(port, discoveryTimeoutMs);
   return {
     executable: "external-cdp",
     port,
@@ -262,13 +266,16 @@ async function waitForBrowserWebSocketUrl(
 
   try {
     const started = Date.now();
-    while (Date.now() - started < 10_000) {
+    while (Date.now() - started < CDP_DISCOVERY_TIMEOUT_MS) {
       if (hasChromeExited(chrome)) {
         throw new Error(`Chrome exited early: ${stderr.trim()}`);
       }
 
       try {
-        const response = await fetch(`http://127.0.0.1:${port}/json/version`);
+        const remainingMs = CDP_DISCOVERY_TIMEOUT_MS - (Date.now() - started);
+        const response = await fetch(`http://127.0.0.1:${port}/json/version`, {
+          signal: AbortSignal.timeout(Math.min(1_000, remainingMs)),
+        });
         if (response.ok) {
           const body = await response.json() as { webSocketDebuggerUrl?: string };
           if (body.webSocketDebuggerUrl) {
@@ -290,10 +297,12 @@ async function waitForBrowserWebSocketUrl(
   }
 }
 
-async function browserWebSocketUrlAt(port: number): Promise<string> {
+async function browserWebSocketUrlAt(port: number, timeoutMs: number): Promise<string> {
   let response: Response;
   try {
-    response = await fetch(`http://127.0.0.1:${port}/json/version`);
+    response = await fetch(`http://127.0.0.1:${port}/json/version`, {
+      signal: AbortSignal.timeout(timeoutMs),
+    });
   } catch (error) {
     throw new Error(`could not connect to Chrome CDP port ${port}: ${error instanceof Error ? error.message : String(error)}`);
   }

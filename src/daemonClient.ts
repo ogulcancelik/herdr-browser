@@ -581,7 +581,8 @@ export function daemonConfigMatches(state: DaemonState): boolean {
     configuredScreencastEveryNthFrame();
   const attachedCdpPort = configuredCdpPort();
   const cdpPortMatches = (state.attachedCdpPort ?? null) === attachedCdpPort;
-  const audioMatches = (state.audioEnabled ?? false) === configuredAudioEnabled();
+  const audioMatches = attachedCdpPort !== null ||
+    (state.audioEnabled ?? false) === configuredAudioEnabled();
   const profileMatches = attachedCdpPort !== null || state.profileDir === chromeProfileDir();
   return captureBackendMatches && cadenceMatches && profileMatches && cdpPortMatches && audioMatches;
 }

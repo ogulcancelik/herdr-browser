@@ -52,3 +52,22 @@ test("attachChrome discovers an external browser without taking ownership", asyn
     server.stop(true);
   }
 });
+
+test("attachChrome bounds external CDP discovery", async () => {
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: async () => await new Promise<Response>(() => {}),
+  });
+  try {
+    const port = server.port;
+    if (port === undefined) {
+      throw new Error("test CDP server did not bind a port");
+    }
+    await expect(attachChrome(port, 10)).rejects.toThrow(
+      `could not connect to Chrome CDP port ${port}`,
+    );
+  } finally {
+    server.stop(true);
+  }
+});

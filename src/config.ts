@@ -111,20 +111,16 @@ export function applyBrowserConfigEnv(
   env.HERDR_BROWSER_CAPTURE_SCALE = String(config.captureScale);
   env.HERDR_BROWSER_SCREENCAST_EVERY_NTH_FRAME = String(config.screencastEveryNthFrame);
   env.HERDR_BROWSER_SCREENCAST_POLL_MS = String(config.screencastPollMs);
-  if (config.audioEnabled) {
+  if (env.HERDR_BROWSER_AUDIO_ENABLED === undefined && config.audioEnabled) {
     env.HERDR_BROWSER_AUDIO_ENABLED = "1";
-  } else {
-    delete env.HERDR_BROWSER_AUDIO_ENABLED;
   }
   if (config.profileRoot) {
     env.HERDR_BROWSER_PROFILE_ROOT = config.profileRoot;
   } else {
     delete env.HERDR_BROWSER_PROFILE_ROOT;
   }
-  if (config.profileDir) {
+  if (env.HERDR_BROWSER_PROFILE_DIR === undefined && config.profileDir) {
     env.HERDR_BROWSER_PROFILE_DIR = config.profileDir;
-  } else {
-    delete env.HERDR_BROWSER_PROFILE_DIR;
   }
   if (config.cdpPort) {
     env.HERDR_BROWSER_CDP_PORT = String(config.cdpPort);

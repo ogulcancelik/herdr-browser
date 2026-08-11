@@ -78,6 +78,32 @@ test("daemon audio mode must match the configured output mode", () => {
   }
 });
 
+test("attached Chrome audio is externally managed", () => {
+  const previousPort = process.env.HERDR_BROWSER_CDP_PORT;
+  const previousAudio = process.env.HERDR_BROWSER_AUDIO_ENABLED;
+  process.env.HERDR_BROWSER_CDP_PORT = "9222";
+  process.env.HERDR_BROWSER_AUDIO_ENABLED = "1";
+  try {
+    expect(daemonConfigMatches({
+      ...state,
+      profileDir: undefined,
+      attachedCdpPort: 9222,
+      audioEnabled: undefined,
+    })).toBe(true);
+  } finally {
+    if (previousPort === undefined) {
+      delete process.env.HERDR_BROWSER_CDP_PORT;
+    } else {
+      process.env.HERDR_BROWSER_CDP_PORT = previousPort;
+    }
+    if (previousAudio === undefined) {
+      delete process.env.HERDR_BROWSER_AUDIO_ENABLED;
+    } else {
+      process.env.HERDR_BROWSER_AUDIO_ENABLED = previousAudio;
+    }
+  }
+});
+
 test("automation discovery does not start a missing daemon", async () => {
   const previous = process.env.HERDR_BROWSER_DAEMON_STATE;
   process.env.HERDR_BROWSER_DAEMON_STATE = `/tmp/herdr-browser-missing-${crypto.randomUUID()}.json`;

@@ -109,6 +109,20 @@ test("applyBrowserConfigEnv sets daemon configuration before startup", () => {
   });
 });
 
+test("applyBrowserConfigEnv preserves explicit environment overrides", () => {
+  const env: NodeJS.ProcessEnv = {
+    HERDR_BROWSER_AUDIO_ENABLED: "1",
+    HERDR_BROWSER_PROFILE_DIR: "/tmp/environment-profile",
+  };
+  applyBrowserConfigEnv(normalizeConfig({
+    audioEnabled: false,
+    profileDir: "/tmp/config-profile",
+  }), env);
+
+  expect(env.HERDR_BROWSER_AUDIO_ENABLED).toBe("1");
+  expect(env.HERDR_BROWSER_PROFILE_DIR).toBe("/tmp/environment-profile");
+});
+
 test("normalizeConfig accepts previous scaling fields as browser zoom", () => {
   expect(normalizeConfig({ uiScale: 1.35 }).browserZoom).toBe(1.35);
   expect(normalizeConfig({ deviceScaleFactor: 1.5 }).browserZoom).toBe(1.5);

@@ -741,7 +741,7 @@ async function main() {
       profileDir: runtime.chrome.profileDir || undefined,
       chromePid: runtime.chrome.process?.pid ?? null,
       attachedCdpPort: runtime.chrome.external ? runtime.chrome.port : null,
-      audioEnabled: configuredAudioEnabled(),
+      audioEnabled: runtime.chrome.external ? undefined : configuredAudioEnabled(),
     };
     await ensurePrivateParentDir(stateFile);
     await writeFile(stateFile, `${JSON.stringify(state, null, 2)}\n`, {
@@ -868,7 +868,16 @@ class ActiveGraphicsStream {
   }
 
   async refresh(): Promise<void> {
-    await this.sendBase64Frame(await captureScreenshotData(this.session));
+    try {
+      await this.sendBase64Frame(await captureScreenshotData(this.session));
+    } catch (error) {
+      // Browser commands have already succeeded; a stale pane must not change
+      // their response. Stream write failures record themselves before stopping.
+      if (!this.stopped) {
+        this.metrics.errors += 1;
+        this.metrics.last_error = error instanceof Error ? error.message : String(error);
+      }
+    }
   }
 
   async sendBase64Frame(data: string): Promise<void> {
