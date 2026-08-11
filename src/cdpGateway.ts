@@ -31,6 +31,82 @@ type GatewaySocketData = {
 
 type GatewaySocket = Bun.ServerWebSocket<GatewaySocketData>;
 
+const PROFILE_WIDE_METHODS = new Set([
+  "Network.clearBrowserCache",
+  "Network.clearBrowserCookies",
+  "Network.deleteCookies",
+  "Network.getAllCookies",
+  "Network.getCookies",
+  "Network.setCookie",
+  "Network.setCookies",
+  "Page.crash",
+  "Page.deleteCookie",
+]);
+const DEFAULT_CONTEXT_METHODS = new Set([
+  "Browser.cancelDownload",
+  "Browser.grantPermissions",
+  "Browser.resetPermissions",
+  "Browser.setPermission",
+  "Browser.setDownloadBehavior",
+]);
+const CONTEXT_SCOPED_STORAGE_METHODS = new Set([
+  "Storage.clearCookies",
+  "Storage.getCookies",
+  "Storage.setCookies",
+]);
+const BROWSER_SOCKET_METHODS = new Set([
+  "Browser.cancelDownload",
+  "Browser.getVersion",
+  "Browser.grantPermissions",
+  "Browser.resetPermissions",
+  "Browser.setDownloadBehavior",
+  "Browser.setPermission",
+  "Storage.clearCookies",
+  "Storage.getCookies",
+  "Storage.setCookies",
+  "Target.activateTarget",
+  "Target.attachToTarget",
+  "Target.closeTarget",
+  "Target.createBrowserContext",
+  "Target.createTarget",
+  "Target.detachFromTarget",
+  "Target.disposeBrowserContext",
+  "Target.getBrowserContexts",
+  "Target.getTargetInfo",
+  "Target.getTargets",
+  "Target.setAutoAttach",
+  "Target.setDiscoverTargets",
+]);
+const PAGE_SESSION_DOMAINS = new Set([
+  "Accessibility",
+  "Animation",
+  "Audits",
+  "Autofill",
+  "CSS",
+  "DOM",
+  "DOMDebugger",
+  "DOMSnapshot",
+  "Debugger",
+  "Emulation",
+  "Fetch",
+  "HeadlessExperimental",
+  "IO",
+  "Input",
+  "Inspector",
+  "LayerTree",
+  "Log",
+  "Media",
+  "Network",
+  "Overlay",
+  "Page",
+  "Performance",
+  "Profiler",
+  "Runtime",
+  "Schema",
+  "Security",
+  "WebAudio",
+]);
+
 export type CdpViewGatewayController = {
   viewId: string;
   cdpHttpUrl: string;
@@ -251,8 +327,50 @@ export async function startCdpViewGateway(controller: CdpViewGatewayController):
       const browserContextId = typeof params.browserContextId === "string"
         ? params.browserContextId
         : null;
+      // Playwright configures its persistent default context while connecting.
+      // Acknowledge setup without changing the profile shared by other views.
+      if (message.method === "Browser.setDownloadBehavior" && !browserContextId) {
+        sendResult(socket, message.id, {});
+        return;
+      }
+      if (message.method === "Page.setDownloadBehavior") {
+        throw new Error("Page.setDownloadBehavior is not available through a view-scoped CDP gateway");
+      }
+      if (PROFILE_WIDE_METHODS.has(message.method)) {
+        throw new Error(`${message.method} is not available through a view-scoped CDP gateway`);
+      }
+      if (message.method === "Target.sendMessageToTarget") {
+        throw new Error("legacy tunneled CDP messages are not available through a view-scoped gateway");
+      }
+      if (
+        message.method.startsWith("Storage.") &&
+        (!CONTEXT_SCOPED_STORAGE_METHODS.has(message.method) || !browserContextId)
+      ) {
+        throw new Error(`${message.method} requires a browser context owned by this browser view`);
+      }
+      if (DEFAULT_CONTEXT_METHODS.has(message.method) && !browserContextId) {
+        throw new Error(`${message.method} requires a browser context owned by this browser view`);
+      }
       if (browserContextId && !ownedBrowserContexts.has(browserContextId)) {
         throw new Error(`browser context is not owned by browser view ${controller.viewId}`);
+      }
+      if (
+        (message.method.startsWith("Browser.") || message.method.startsWith("Target.")) &&
+        !BROWSER_SOCKET_METHODS.has(message.method)
+      ) {
+        throw new Error(`${message.method} is not available through a view-scoped CDP gateway`);
+      }
+      const domain = message.method.split(".", 1)[0] ?? "";
+      if (
+        (data.pageTargetId || message.sessionId) &&
+        !message.method.startsWith("Browser.") &&
+        !message.method.startsWith("Target.") &&
+        !PAGE_SESSION_DOMAINS.has(domain)
+      ) {
+        throw new Error(`${message.method} is not available through a view-scoped page session`);
+      }
+      if (!data.pageTargetId && !message.sessionId && !BROWSER_SOCKET_METHODS.has(message.method)) {
+        throw new Error(`${message.method} is not available through a view-scoped browser socket`);
       }
       if (
         message.sessionId &&

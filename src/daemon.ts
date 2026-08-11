@@ -9,7 +9,7 @@ import {
   consoleEntries,
   clickMouse,
   captureFrameData,
-  captureScreenshotData,
+  captureScreencastRefreshFallback,
   cachedPageInfo,
   cachedTabs,
   closeTab,
@@ -384,7 +384,7 @@ async function main() {
           }
           return json(await activeSession(async () => {
             const result = await switchTab(session, body.targetId as string);
-            await view.graphicsStream?.refresh();
+            void view.graphicsStream?.refresh();
             return { ok: true, ...result } satisfies TabResponse;
           }));
         }
@@ -392,7 +392,7 @@ async function main() {
         if (request.method === "POST" && url.pathname === "/tabs") {
           return json(await activeSession(async () => {
             const result = await createTab(session);
-            await view.graphicsStream?.refresh();
+            void view.graphicsStream?.refresh();
             return { ok: true, ...result } satisfies TabResponse;
           }), 201);
         }
@@ -404,7 +404,7 @@ async function main() {
           }
           return json(await activeSession(async () => {
             const result = await closeTab(session, body.targetId as string);
-            await view.graphicsStream?.refresh();
+            void view.graphicsStream?.refresh();
             return { ok: true, ...result } satisfies TabResponse;
           }));
         }
@@ -428,7 +428,7 @@ async function main() {
           }
           const result = await activeSession(async () => {
             const navigation = await navigate(session, body.url as string);
-            await view.graphicsStream?.refresh();
+            void view.graphicsStream?.refresh();
             return navigation;
           });
           return json({
@@ -444,7 +444,7 @@ async function main() {
           return json(await activeSession(async () => {
             const result = await goBack(session);
             if (result.navigated) {
-              await view.graphicsStream?.refresh();
+              void view.graphicsStream?.refresh();
             }
             return { ok: true, ...result } satisfies NavigationResponse;
           }));
@@ -454,7 +454,7 @@ async function main() {
           return json(await activeSession(async () => {
             const result = await goForward(session);
             if (result.navigated) {
-              await view.graphicsStream?.refresh();
+              void view.graphicsStream?.refresh();
             }
             return { ok: true, ...result } satisfies NavigationResponse;
           }));
@@ -463,7 +463,7 @@ async function main() {
         if (request.method === "POST" && url.pathname === "/reload") {
           return json(await activeSession(async () => {
             const result = await reloadPage(session);
-            await view.graphicsStream?.refresh();
+            void view.graphicsStream?.refresh();
             return { ok: true, ...result } satisfies NavigationResponse;
           }));
         }
@@ -471,7 +471,7 @@ async function main() {
         if (request.method === "POST" && url.pathname === "/stop-loading") {
           return json(await activeSession(async () => {
             const result = await stopLoading(session);
-            await view.graphicsStream?.refresh();
+            void view.graphicsStream?.refresh();
             return { ok: true, ...result } satisfies NavigationResponse;
           }));
         }
@@ -777,6 +777,7 @@ class ActiveGraphicsStream {
   private stopped = false;
   private sending = false;
   private pendingFrame: string | null = null;
+  private refreshGeneration = 0;
   private unsubscribeClose: () => void;
   private readonly drainListeners = new Set<() => void>();
 
@@ -866,14 +867,27 @@ class ActiveGraphicsStream {
   }
 
   update(request: GraphicsStreamRequest): void {
+    this.refreshGeneration += 1;
     this.placement = request.placement;
     this.capture = request.capture;
   }
 
   async refresh(): Promise<void> {
+    const generation = ++this.refreshGeneration;
+    const sessionId = this.session.sessionId;
     try {
-      await this.sendBase64Frame(await captureScreenshotData(this.session, this.capture));
+      const data = await captureScreencastRefreshFallback(this.session, this.capture, sessionId);
+      if (
+        data &&
+        generation === this.refreshGeneration &&
+        sessionId === this.session.sessionId
+      ) {
+        await this.sendBase64Frame(data);
+      }
     } catch (error) {
+      if (generation !== this.refreshGeneration || sessionId !== this.session.sessionId) {
+        return;
+      }
       // Browser commands have already succeeded; a stale pane must not change
       // their response. Stream write failures record themselves before stopping.
       if (!this.stopped) {

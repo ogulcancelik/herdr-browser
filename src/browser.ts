@@ -43,6 +43,9 @@ type LayoutMetricsResult = {
   cssVisualViewport: {
     pageX: number;
     pageY: number;
+    clientWidth: number;
+    clientHeight: number;
+    zoom: number;
   };
 };
 
@@ -775,24 +778,28 @@ export async function captureScreenshot(
 export async function captureScreenshotData(
   session: BrowserSession,
   capture: ScreencastCaptureSize | null = null,
+  sessionId = session.sessionId,
 ): Promise<string> {
-  const viewport = session.viewport;
   let clip: { x: number; y: number; width: number; height: number; scale: number } | undefined;
-  if (capture && viewport) {
+  if (capture) {
     const metrics = await session.cdp.send<LayoutMetricsResult>(
       "Page.getLayoutMetrics",
       undefined,
-      session.sessionId,
+      sessionId,
     );
-    const deviceScaleFactor = viewport.deviceScaleFactor ?? 1;
+    const visual = metrics.cssVisualViewport;
+    const zoom = visual.zoom || 1;
+    const width = visual.clientWidth * zoom;
+    const height = visual.clientHeight * zoom;
+    const deviceScaleFactor = session.viewport?.deviceScaleFactor ?? 1;
     clip = {
-      x: metrics.cssVisualViewport.pageX,
-      y: metrics.cssVisualViewport.pageY,
-      width: viewport.width,
-      height: viewport.height,
+      x: visual.pageX * zoom,
+      y: visual.pageY * zoom,
+      width,
+      height,
       scale: Math.min(
-        capture.maxWidth / (viewport.width * deviceScaleFactor),
-        capture.maxHeight / (viewport.height * deviceScaleFactor),
+        capture.maxWidth / (width * deviceScaleFactor),
+        capture.maxHeight / (height * deviceScaleFactor),
       ),
     };
   }
@@ -800,8 +807,25 @@ export async function captureScreenshotData(
     format: "png",
     fromSurface: true,
     ...(clip ? { clip } : {}),
-  }, session.sessionId);
+  }, sessionId);
   return result.data;
+}
+
+export async function captureScreencastRefreshFallback(
+  session: BrowserSession,
+  capture: ScreencastCaptureSize | null = session.screencast.capture,
+  sessionId = session.sessionId,
+): Promise<string | null> {
+  await ensureScreencast(session, capture);
+  if (hasFreshScreencastFrame(session)) {
+    return null;
+  }
+  try {
+    await waitForFreshScreencastFrame(session, FRESH_SCREENCAST_FRAME_TIMEOUT_MS);
+    return null;
+  } catch {
+    return await captureScreenshotData(session, capture, sessionId);
+  }
 }
 
 export async function captureFrameData(
