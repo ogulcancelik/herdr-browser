@@ -122,7 +122,7 @@ export function applyBrowserConfigEnv(
   if (env.HERDR_BROWSER_PROFILE_DIR === undefined && config.profileDir) {
     env.HERDR_BROWSER_PROFILE_DIR = config.profileDir;
   }
-  if (config.cdpPort) {
+  if (env.HERDR_BROWSER_CDP_PORT === undefined && config.cdpPort) {
     env.HERDR_BROWSER_CDP_PORT = String(config.cdpPort);
   }
 }

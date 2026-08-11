@@ -3,6 +3,7 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import {
   automationDescriptor,
   captureFrameData,
+  captureScreenshotData,
   currentPageInfo,
   goBack,
   listTabs,
@@ -20,6 +21,29 @@ import { ScreencastAckPacer } from "./screencastAckPacer";
 
 const originalFetch = globalThis.fetch;
 const originalCaptureBackend = process.env.HERDR_BROWSER_CAPTURE_BACKEND;
+
+test("captureScreenshotData bounds the visible viewport to the requested raster size", async () => {
+  const calls: Array<{ method: string; params?: unknown; sessionId?: string }> = [];
+  const session = fakeSession({
+    history: { currentIndex: 0, entries: [{ id: 1, url: "about:blank", title: "" }] },
+    title: "",
+    viewport: { width: 800, height: 600, deviceScaleFactor: 2 },
+    viewportOffset: { x: 12, y: 34 },
+    calls,
+  });
+
+  await captureScreenshotData(session, { maxWidth: 800, maxHeight: 600 });
+
+  expect(calls.at(-1)).toEqual({
+    method: "Page.captureScreenshot",
+    params: {
+      format: "png",
+      fromSurface: true,
+      clip: { x: 12, y: 34, width: 800, height: 600, scale: 0.5 },
+    },
+    sessionId: "session-1",
+  });
+});
 
 afterEach(() => {
   globalThis.fetch = originalFetch;
@@ -595,6 +619,7 @@ type FakeSessionOptions = {
     deviceScaleFactor?: number;
     pageScaleFactor?: number;
   };
+  viewportOffset?: { x: number; y: number };
   activeTargetId?: string;
   activeSessionId?: string;
   tabs?: Array<{ targetId: string; sessionId: string; title: string; url: string }>;
@@ -640,6 +665,14 @@ function fakeSession(options: FakeSessionOptions): BrowserSession {
       }
       if (method === "Page.captureScreenshot") {
         return { data: options.screenshotData ?? "" };
+      }
+      if (method === "Page.getLayoutMetrics") {
+        return {
+          cssVisualViewport: {
+            pageX: options.viewportOffset?.x ?? 0,
+            pageY: options.viewportOffset?.y ?? 0,
+          },
+        };
       }
       if (method === "Runtime.evaluate") {
         if (params?.expression?.includes("document.elementFromPoint")) {

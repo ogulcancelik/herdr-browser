@@ -46,7 +46,7 @@ import {
   type BrowserRuntime,
 } from "./browser";
 import { startCdpViewGateway, type CdpViewGateway } from "./cdpGateway";
-import { configuredCaptureBackend } from "./captureBackend";
+import { configuredCaptureBackend, type ScreencastCaptureSize } from "./captureBackend";
 import { reapStaleChrome } from "./staleChrome";
 import { configuredScreencastEveryNthFrame } from "./screencastCadence";
 import { daemonStateFile, ensurePrivateParentDir } from "./paths";
@@ -773,6 +773,7 @@ async function main() {
 
 class ActiveGraphicsStream {
   private placement: PaneGraphicsPlacement;
+  private capture: ScreencastCaptureSize | null;
   private stopped = false;
   private sending = false;
   private pendingFrame: string | null = null;
@@ -788,6 +789,7 @@ class ActiveGraphicsStream {
     request: GraphicsStreamRequest,
   ) {
     this.placement = request.placement;
+    this.capture = request.capture;
     resetGraphicsStreamMetrics(this.metrics);
     this.metrics.active = true;
     this.metrics.started_at = new Date().toISOString();
@@ -865,11 +867,12 @@ class ActiveGraphicsStream {
 
   update(request: GraphicsStreamRequest): void {
     this.placement = request.placement;
+    this.capture = request.capture;
   }
 
   async refresh(): Promise<void> {
     try {
-      await this.sendBase64Frame(await captureScreenshotData(this.session));
+      await this.sendBase64Frame(await captureScreenshotData(this.session, this.capture));
     } catch (error) {
       // Browser commands have already succeeded; a stale pane must not change
       // their response. Stream write failures record themselves before stopping.

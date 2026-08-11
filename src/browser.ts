@@ -39,6 +39,13 @@ type CaptureScreenshotResult = {
   data: string;
 };
 
+type LayoutMetricsResult = {
+  cssVisualViewport: {
+    pageX: number;
+    pageY: number;
+  };
+};
+
 type ScreencastFrameParams = {
   data?: unknown;
   sessionId?: unknown;
@@ -765,10 +772,34 @@ export async function captureScreenshot(
   await writeFile(outputPath, Buffer.from(data, "base64"));
 }
 
-export async function captureScreenshotData(session: BrowserSession): Promise<string> {
+export async function captureScreenshotData(
+  session: BrowserSession,
+  capture: ScreencastCaptureSize | null = null,
+): Promise<string> {
+  const viewport = session.viewport;
+  let clip: { x: number; y: number; width: number; height: number; scale: number } | undefined;
+  if (capture && viewport) {
+    const metrics = await session.cdp.send<LayoutMetricsResult>(
+      "Page.getLayoutMetrics",
+      undefined,
+      session.sessionId,
+    );
+    const deviceScaleFactor = viewport.deviceScaleFactor ?? 1;
+    clip = {
+      x: metrics.cssVisualViewport.pageX,
+      y: metrics.cssVisualViewport.pageY,
+      width: viewport.width,
+      height: viewport.height,
+      scale: Math.min(
+        capture.maxWidth / (viewport.width * deviceScaleFactor),
+        capture.maxHeight / (viewport.height * deviceScaleFactor),
+      ),
+    };
+  }
   const result = await session.cdp.send<CaptureScreenshotResult>("Page.captureScreenshot", {
     format: "png",
     fromSurface: true,
+    ...(clip ? { clip } : {}),
   }, session.sessionId);
   return result.data;
 }

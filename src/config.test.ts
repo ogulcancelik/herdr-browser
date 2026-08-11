@@ -113,14 +113,17 @@ test("applyBrowserConfigEnv preserves explicit environment overrides", () => {
   const env: NodeJS.ProcessEnv = {
     HERDR_BROWSER_AUDIO_ENABLED: "1",
     HERDR_BROWSER_PROFILE_DIR: "/tmp/environment-profile",
+    HERDR_BROWSER_CDP_PORT: "9222",
   };
   applyBrowserConfigEnv(normalizeConfig({
     audioEnabled: false,
     profileDir: "/tmp/config-profile",
+    cdpPort: 9333,
   }), env);
 
   expect(env.HERDR_BROWSER_AUDIO_ENABLED).toBe("1");
   expect(env.HERDR_BROWSER_PROFILE_DIR).toBe("/tmp/environment-profile");
+  expect(env.HERDR_BROWSER_CDP_PORT).toBe("9222");
 });
 
 test("normalizeConfig accepts previous scaling fields as browser zoom", () => {
