@@ -8,6 +8,7 @@ test("parseArgs returns help by default", () => {
     positionals: [],
     output: undefined,
     view: undefined,
+    headful: false,
   });
 });
 
@@ -17,6 +18,7 @@ test("parseArgs separates output from positionals", () => {
     positionals: ["http://localhost:5173"],
     output: "page.png",
     view: undefined,
+    headful: false,
   });
 });
 
@@ -26,6 +28,7 @@ test("parseArgs supports short output flag", () => {
     positionals: [],
     output: "page.png",
     view: undefined,
+    headful: false,
   });
 });
 
@@ -35,5 +38,16 @@ test("parseArgs separates a browser view from positionals", () => {
     positionals: [],
     output: undefined,
     view: "view-1",
+    headful: false,
+  });
+});
+
+test("parseArgs recognizes --headful", () => {
+  expect(parseArgs(["open", "--headful", "https://github.com/login"])).toEqual({
+    command: "open",
+    positionals: ["https://github.com/login"],
+    output: undefined,
+    view: undefined,
+    headful: true,
   });
 });

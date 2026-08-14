@@ -3,6 +3,7 @@ export type ParsedArgs = {
   positionals: string[];
   output?: string;
   view?: string;
+  headful: boolean;
 };
 
 export function parseArgs(raw: string[]): ParsedArgs {
@@ -10,6 +11,7 @@ export function parseArgs(raw: string[]): ParsedArgs {
   const positionals: string[] = [];
   let output: string | undefined;
   let view: string | undefined;
+  let headful = false;
 
   for (let i = 0; i < rest.length; i += 1) {
     const arg = rest[i];
@@ -23,8 +25,12 @@ export function parseArgs(raw: string[]): ParsedArgs {
       i += 1;
       continue;
     }
+    if (arg === "--headful") {
+      headful = true;
+      continue;
+    }
     positionals.push(arg);
   }
 
-  return { command, positionals, output, view };
+  return { command, positionals, output, view, headful };
 }

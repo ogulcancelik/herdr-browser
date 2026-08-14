@@ -273,6 +273,47 @@ bun test
 bun run typecheck
 ```
 
+## Passkey And Other OS-Level Prompts
+
+Some sign-in flows hand off to the operating system rather than the page:
+platform passkeys (Touch ID, Windows Hello), and anything else drawn by the
+OS rather than by Chromium. Headless Chromium has no window for those to
+appear in, so they can never complete. `HERDR_BROWSER_HEADFUL=1` (or
+`--headful`) launches a real Chrome window for exactly that case; the default
+stays headless so the in-pane workflow is unchanged.
+
+Pair it with `keep-alive`, which heartbeats the view until you interrupt it.
+A plain `open --headful` returns immediately, and the view's lease expires
+about ten seconds later — the window closes while the user is still typing
+their password:
+
+```bash
+herdr-browser stop     # headful/headless is fixed at daemon start
+HERDR_BROWSER_HEADFUL=1 herdr-browser keep-alive https://example.com/login
+# sign in, complete the OS prompt, then Ctrl-C
+herdr-browser stop
+herdr-browser open <url>   # back to the normal in-pane workflow
+```
+
+Cookies and any newly registered passkey live in the same per-session profile,
+so the authenticated session carries over when you return to headless.
+
+Two implementation notes, in case the behaviour looks surprising:
+
+- On macOS a headful launch goes through `open -na` rather than a direct
+  `spawn()`. A directly-exec'd Chrome renders correctly over CDP but registers
+  no window with the WindowServer unless the launching process is inside a GUI
+  (Aqua) session's bootstrap namespace, which is not true of SSH sessions,
+  LaunchAgents, or many terminal tool sandboxes. The symptom is a browser that
+  screenshots fine and shows nothing on screen. Chromium builds with no `.app`
+  bundle keep the direct spawn.
+- Requesting headful while a headless daemon is already serving live views
+  prints a warning instead of silently doing nothing, since the window simply
+  not appearing is hard to attribute.
+
+On Linux this needs a display server; `herdr-browser` fails fast with an
+explanatory error rather than waiting out the usual startup timeout.
+
 ## Current Limits
 
 Windows, true popup placement, downloads, right-click menus, DevTools, and IME
