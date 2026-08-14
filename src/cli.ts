@@ -18,6 +18,9 @@ import {
   evalExpression,
   ensureView,
   forward,
+  headfulMismatchWarning,
+  heartbeatView,
+  isDaemonGoneError,
   metrics,
   listViews,
   openUrl,
@@ -37,6 +40,15 @@ import {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
+
+  if (args.headful) {
+    // Set before any command below, including smoke (which launches Chrome
+    // directly, bypassing ensureView) — see chrome.ts isHeadfulRequested().
+    // Only takes effect when this call actually starts a new daemon; an
+    // already-running headless daemon with live views keeps running
+    // headless (see headfulMismatchWarning below for that case).
+    process.env.HERDR_BROWSER_HEADFUL = "1";
+  }
 
   if (args.command === "help" || args.command === "--help" || args.command === "-h") {
     printHelp();
@@ -74,7 +86,20 @@ async function main() {
   }
 
   if (args.command !== "stop") {
+    const warning = await headfulMismatchWarning();
+    if (warning) {
+      console.error(`warning: ${warning}`);
+    }
     await ensureView();
+  }
+
+  if (args.command === "keep-alive") {
+    const [url] = args.positionals;
+    if (url) {
+      await openUrl(url);
+    }
+    await keepAlive();
+    return;
   }
 
   if (args.command === "eval") {
@@ -225,6 +250,43 @@ async function main() {
   throw new Error(`unknown command: ${args.command}`);
 }
 
+// A view's lease expires ~10s after the last operation on it, after which the
+// daemon closes it and (with no views left) shuts Chrome down. That's correct
+// for pane-backed views, whose viewer process heartbeats for as long as the
+// pane is open, but a plain CLI invocation exits immediately and takes the
+// window with it. Interactive work in a headful window — signing in, a Touch
+// ID prompt — needs the window to outlive the command that opened it, so this
+// stands in as the viewer: heartbeat until interrupted.
+async function keepAlive(): Promise<void> {
+  const viewId = await ensureView();
+  console.error(`keeping browser view ${viewId} alive; press Ctrl-C to release it`);
+
+  let stopped = false;
+  const release = () => {
+    if (stopped) {
+      return;
+    }
+    stopped = true;
+    console.error("\nreleasing browser view; the window closes shortly after");
+    process.exit(0);
+  };
+  process.once("SIGINT", release);
+  process.once("SIGTERM", release);
+
+  while (!stopped) {
+    try {
+      await heartbeatView(viewId);
+    } catch (error) {
+      if (isDaemonGoneError(error)) {
+        console.error("browser view is gone (daemon stopped or window closed)");
+        return;
+      }
+      throw error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+  }
+}
+
 async function withSession(callback: (session: Awaited<ReturnType<typeof createBrowserSession>>) => Promise<void>) {
   const session = await createBrowserSession();
   try {
@@ -245,7 +307,8 @@ function printHelp() {
 
 Usage:
   herdr-browser smoke [url] [--output path]
-  herdr-browser open <url>
+  herdr-browser open <url> [--headful]
+  herdr-browser keep-alive [url] [--headful]
   herdr-browser back
   herdr-browser forward
   herdr-browser reload
@@ -269,9 +332,17 @@ Usage:
   herdr-browser switch-tab <targetId>
   herdr-browser stop
 
+keep-alive holds the browser view open (heartbeating until Ctrl-C) instead of
+letting it expire ~13s after the command exits. Use it with --headful for
+interactive sign-in and passkey/Touch ID prompts.
+
 Environment:
   HERDR_BROWSER_CHROME  Chrome/Chromium executable path
   HERDR_BROWSER_DAEMON_STATE  daemon state file override
+  HERDR_BROWSER_HEADFUL  launch Chrome with a real window instead of
+    headless (needed for platform passkey/Touch ID prompts); only takes
+    effect on daemon startup, so run "herdr-browser stop" first if a
+    headless daemon is already running. --headful sets this for you.
 `);
 }
 

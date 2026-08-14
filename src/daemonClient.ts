@@ -45,6 +45,7 @@ import type {
 import type { BrowserKeyboardInput } from "./browser";
 import { applyBrowserConfigEnv, loadConfig } from "./config";
 import { reapStaleChrome } from "./staleChrome";
+import { isHeadfulRequested } from "./chrome";
 
 const DAEMON_REQUEST_TIMEOUT_MS = 10_000;
 let defaultViewId: string | null = process.env.HERDR_BROWSER_VIEW_ID?.trim() || null;
@@ -342,6 +343,27 @@ export async function stopDaemon(): Promise<boolean> {
   return true;
 }
 
+// A headful/headless mismatch is only forced on an idle daemon (see
+// daemonConfigMatches); a daemon with live views is kept as-is so their panes
+// don't strand. That silence is exactly the failure mode this surfaces:
+// callers use it to tell the user *why* --headful had no visible effect
+// instead of leaving them to guess after Touch ID never appears.
+export async function headfulMismatchWarning(): Promise<string | null> {
+  if (!isHeadfulRequested()) {
+    return null;
+  }
+  const state = await readDaemonState();
+  if (!state || !await isAlive(state) || (state.headful ?? false)) {
+    return null;
+  }
+  if (!await hasLiveViews(state)) {
+    return null;
+  }
+  return "a headless browser daemon with live views is already running, so " +
+    "--headful has no effect this time. Run \"herdr-browser stop\" first, " +
+    "then retry.";
+}
+
 async function ensureDaemon(): Promise<DaemonState> {
   await ensureBrowserConfigApplied();
   const existing = await readDaemonState();
@@ -579,7 +601,12 @@ export function daemonConfigMatches(state: DaemonState): boolean {
     (state.screencastEveryNthFrame ?? DEFAULT_SCREENCAST_EVERY_NTH_FRAME) ===
     configuredScreencastEveryNthFrame();
   const profileMatches = state.profileDir === chromeProfileDir();
-  return captureBackendMatches && cadenceMatches && profileMatches;
+  // Headful is only launch-time config (see chrome.ts). Same "explicit
+  // request forces a mismatch" rule as captureBackend, or every ordinary
+  // (env-unset) call would flag a headful daemon left running as mismatched.
+  const headfulMatches = process.env.HERDR_BROWSER_HEADFUL === undefined ||
+    (state.headful ?? false) === isHeadfulRequested();
+  return captureBackendMatches && cadenceMatches && profileMatches && headfulMatches;
 }
 
 async function readDaemonState(): Promise<DaemonState | null> {

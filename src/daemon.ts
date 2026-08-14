@@ -49,6 +49,7 @@ import { configuredCaptureBackend } from "./captureBackend";
 import { reapStaleChrome } from "./staleChrome";
 import { configuredScreencastEveryNthFrame } from "./screencastCadence";
 import { chromeProfileDir, daemonStateFile, ensurePrivateParentDir } from "./paths";
+import { isHeadfulRequested } from "./chrome";
 import { DEFAULT_DEVICE_SCALE_FACTOR, validDeviceScaleFactor } from "./deviceScale";
 import { SerialQueue } from "./serialQueue";
 import {
@@ -711,6 +712,7 @@ async function main() {
       screencastEveryNthFrame: configuredScreencastEveryNthFrame(),
       profileDir: chromeProfileDir(),
       chromePid: runtime.chrome.process.pid ?? null,
+      headful: isHeadfulRequested(),
     };
     await ensurePrivateParentDir(stateFile);
     await writeFile(stateFile, `${JSON.stringify(state, null, 2)}\n`, {
