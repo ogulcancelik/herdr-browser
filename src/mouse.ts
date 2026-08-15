@@ -275,6 +275,15 @@ const KITTY_CTRL = 4;
 const KITTY_SUPER = 8;
 const KITTY_META = 32;
 
+// Codepoints a terminal may re-encode as CSI-u once any enhancement flag is
+// active. They stay named keys so the existing handlers keep working.
+const FUNCTIONAL_CODEPOINTS = new Map<number, "Escape" | "Enter" | "Tab" | "Backspace">([
+  [27, "Escape"],
+  [13, "Enter"],
+  [9, "Tab"],
+  [127, "Backspace"],
+]);
+
 export function chordInputAt(
   sequence: string,
 ): { input: TerminalKeyInput | null; length: number } | null {
@@ -292,6 +301,17 @@ export function chordInputAt(
   const codepoint = Number.parseInt(match[1], 10);
   if (!Number.isFinite(codepoint) || mask < 0) {
     return { input: null, length };
+  }
+  // Disambiguation (flag 1) re-encodes Escape as CSI-u, and a terminal that
+  // escalated the flags further will do the same for Enter, Tab and Backspace.
+  // Without this they would surface as unmapped chords and be dropped — which
+  // is exactly what stopped Escape from closing the URL modal.
+  const named = FUNCTIONAL_CODEPOINTS.get(codepoint);
+  if (named && (mask & (KITTY_ALT | KITTY_CTRL | KITTY_SUPER | KITTY_META)) === 0) {
+    return {
+      input: { kind: "key", key: named, shift: (mask & KITTY_SHIFT) !== 0 },
+      length,
+    };
   }
   return {
     input: {

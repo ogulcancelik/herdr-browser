@@ -313,3 +313,25 @@ test("a partial CSI-u sequence is held, not decoded", () => {
     expect(r.remainder).toBe(partial);
   }
 });
+
+// Regression: enabling the keyboard protocol re-encodes Escape as CSI-u. It
+// surfaced as an unmapped chord and was dropped, which made the URL modal
+// impossible to close.
+test("functional keys re-encoded as CSI-u stay named keys", () => {
+  expect(parse("\x1b[27u")).toEqual([{ kind: "key", key: "Escape", shift: false }]);
+  expect(parse("\x1b[13u")).toEqual([{ kind: "key", key: "Enter", shift: false }]);
+  expect(parse("\x1b[9u")).toEqual([{ kind: "key", key: "Tab", shift: false }]);
+  expect(parse("\x1b[127u")).toEqual([{ kind: "key", key: "Backspace", shift: false }]);
+  expect(parse("\x1b[9;2u")).toEqual([{ kind: "key", key: "Tab", shift: true }]);
+});
+
+// ...but a real modifier still makes them chords, or Alt+Backspace would stop
+// deleting a word.
+test("a modified functional key is still a chord", () => {
+  expect(parse("\x1b[127;3u")).toEqual([
+    { kind: "chord", codepoint: 127, ctrl: false, alt: true, shift: false, meta: false, superKey: false },
+  ]);
+  expect(parse("\x1b[27;5u")).toEqual([
+    { kind: "chord", codepoint: 27, ctrl: true, alt: false, shift: false, meta: false, superKey: false },
+  ]);
+});

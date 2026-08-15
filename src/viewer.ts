@@ -68,6 +68,64 @@ export function toolbarRowsForTabs(tabCount: number): number {
   return tabCount > 1 ? NAV_ROWS + TAB_STRIP_ROWS : NAV_ROWS;
 }
 
+// Modelled on Herdr's own rename dialog (src/ui/dialogs.rs): a centered shell
+// with a title row, an input row, and a row of hinted actions, at its width of
+// 56 and height of 7. Herdr dims the pane behind its modal; the graphics layer
+// here cannot be dimmed — Kitty images composite above text and Herdr owns the
+// placement — so the browser image is cleared for the duration instead, which
+// is the same intent through the only mechanism available.
+const URL_MODAL_WIDTH = 56;
+const URL_MODAL_HEIGHT = 7;
+
+export function renderUrlModal(options: {
+  columns: number;
+  rows: number;
+  value: string;
+  selectedAll: boolean;
+}): { lines: string[]; top: number; left: number; caretColumn: number; caretRow: number } {
+  const width = Math.max(20, Math.min(URL_MODAL_WIDTH, options.columns - 2));
+  const height = Math.min(URL_MODAL_HEIGHT, Math.max(5, options.rows));
+  const left = Math.max(1, Math.floor((options.columns - width) / 2) + 1);
+  const top = Math.max(1, Math.floor((options.rows - height) / 2) + 1);
+  const inner = width - 2;
+
+  // Every body is clamped to the shell's interior; a line that overflowed
+  // would wrap and tear the box apart on a narrow pane.
+  const row = (body: string) => {
+    const clamped = body.length > inner ? body.slice(0, inner) : body;
+    return `│${clamped}${" ".repeat(inner - clamped.length)}│`;
+  };
+  const title = " open url ";
+  const titleBar = `┌${title.slice(0, inner)}${"─".repeat(Math.max(0, inner - title.length))}┐`;
+  const blank = row("");
+
+  // One column short of the field so the caret always lands on a blank cell,
+  // matching Herdr's reasoning: a host terminal inverts the cell under its
+  // cursor and an IME composes there.
+  const fieldWidth = inner - 3;
+  const shown = options.value.length > fieldWidth
+    ? options.value.slice(options.value.length - fieldWidth)
+    : options.value;
+  const marker = options.selectedAll && shown ? "*" : " ";
+  const fieldLine = row(`${marker}${shown}`);
+
+  // Progressively shorter action hints, longest that fits wins, so a narrow
+  // pane still tells the user how to get out.
+  const actions = ["↵ open   ^c clear   esc cancel", "↵ open  esc cancel", "esc"]
+    .find((candidate) => candidate.length + 2 <= inner) ?? "";
+  const actionLine = row(`  ${actions}`);
+  const bottom = `└${"─".repeat(inner)}┘`;
+
+  const lines = [titleBar, blank, fieldLine, blank, actionLine, bottom].slice(0, height);
+  return {
+    lines,
+    top,
+    left,
+    caretRow: top + 2,
+    caretColumn: left + 1 + Math.min(shown.length + 1, fieldWidth + 1),
+  };
+}
+
 // Chords are mapped to Chrome editing commands rather than dispatched as
 // keystrokes: a synthetic Input.dispatchKeyEvent carrying Ctrl or Meta does
 // not trigger Chrome's built-in editing actions, because those live in the
@@ -195,6 +253,9 @@ type RenderOptions = {
 
 type RenderContext = {
   viewId: string;
+  // True while the URL modal owns the pane, so the next render that does not
+  // draw it knows to erase it.
+  modalOpen: boolean;
   // Rows the toolbar currently occupies; see toolbarRowsForTabs.
   toolbarRows: number;
   graphicsTransport: GraphicsTransport;
@@ -328,6 +389,7 @@ async function main() {
   const paneGraphicsTarget = paneGraphicsTargetFromEnv();
   const renderContext: RenderContext = {
     viewId,
+    modalOpen: false,
     toolbarRows: NAV_ROWS,
     graphicsTransport: configuredGraphicsTransport(),
     browserZoom: config.browserZoom,
@@ -412,8 +474,40 @@ async function renderOnce(
     tabs: info.tabs,
   });
 
-  process.stdout.write(options.clearScreen ? "\x1b[2J\x1b[H" : "\x1b[H");
+  // Closing the modal has to erase it: the normal render only homes the cursor,
+  // and the box would survive underneath the image, reappearing the moment the
+  // image is smaller than the pane or fails to draw.
+  const clearingModal = context.modalOpen && !input.focused;
+  process.stdout.write(options.clearScreen || clearingModal ? "\x1b[2J\x1b[H" : "\x1b[H");
+  context.modalOpen = input.focused;
   process.stdout.write(toolbar.text);
+
+  if (input.focused) {
+    // The image is torn down rather than drawn over: Kitty images composite
+    // above text, so a modal painted into the image area would be invisible.
+    await clearPaneGraphicsIfActive(context);
+    process.stdout.write("\x1b[2J");
+    const modal = renderUrlModal({
+      columns: size.columns,
+      rows: size.rows,
+      value: input.value,
+      selectedAll: input.selectedAll,
+    });
+    modal.lines.forEach((line, index) => {
+      process.stdout.write(`\x1b[${modal.top + index};${modal.left}H${line}`);
+    });
+    process.stdout.write(`\x1b[${modal.caretRow};${modal.caretColumn}H`);
+    return {
+      size,
+      imageRows,
+      viewport,
+      url,
+      title: info.title,
+      tabs: info.tabs,
+      toolbar: toolbar.layout,
+    };
+  }
+
   const renderedViaDirectStream = shouldWatchResize()
     ? await renderDaemonGraphicsStream(context, {
       columns: size.columns,
@@ -788,7 +882,9 @@ async function watchResize(
     // scanned the whole chunk, so a paste merely containing 0x03 killed the
     // pane. Under the keyboard protocol Ctrl+C arrives as a CSI-u chord and is
     // handled after parsing instead.
-    if (chunk.length === 1 && chunk[0] === 0x03) {
+    // Not while the URL modal owns input: there ^c clears the field, matching
+    // Herdr's own dialogs. Escape closes the modal and restores the interrupt.
+    if (!input.focused && chunk.length === 1 && chunk[0] === 0x03) {
       void cleanupAndExit(context, 130);
       return;
     }
@@ -1111,12 +1207,19 @@ async function handleUrlInputKey(key: TerminalKeyInput, input: UrlInputState): P
   }
 
   if (key.kind === "chord") {
-    // Select-all is the one chord the URL editor implements itself; the rest
-    // belong to the page and are ignored while the URL bar has focus.
+    // ^c clears the field, as in Herdr's rename dialog. It cannot fall through
+    // to the pane interrupt here, or typing a URL would be able to kill the
+    // pane.
+    if (key.ctrl && !key.alt && !key.shift && key.codepoint === 0x63) {
+      input.value = "";
+      input.selectedAll = false;
+      return { rerender: true, navigated: false };
+    }
     if (editingCommandForChord(key) === "selectAll") {
       input.selectedAll = true;
       return { rerender: true, navigated: false };
     }
+    // Every other chord belongs to the page, which is not visible right now.
     return { rerender: false, navigated: false };
   }
 

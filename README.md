@@ -222,6 +222,22 @@ is the recommended transient, popup-like browser surface. True Herdr `popup`
 placement is not supported because popups do not have the pane identity needed
 by the graphics stream.
 
+## The URL Modal
+
+Clicking the URL in the navigation row opens a centered dialog rather than
+editing in place, following Herdr's own rename dialog: a titled shell with an
+input row and hinted actions — `↵ open`, `^c clear`, `esc cancel`. The current
+URL starts selected, so typing replaces it.
+
+The browser image is torn down while the modal is open. Herdr dims the pane
+behind its dialogs; a Kitty image composites *above* terminal text and Herdr
+owns the placement, so the image cannot be dimmed or drawn over — clearing it
+is the same intent through the only mechanism the protocol allows. The stream
+is re-established when the modal closes.
+
+While the modal owns input, `^c` clears the field instead of closing the pane.
+`esc` restores the normal interrupt.
+
 ## Keyboard Shortcuts
 
 Editing shortcuts work inside the page:

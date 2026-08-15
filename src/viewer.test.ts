@@ -13,6 +13,7 @@ import {
   toolbarRowsForTabs,
   editingCommandForChord,
   isInterruptChord,
+  renderUrlModal,
   type DaemonStreamRecoveryState,
 } from "./viewer";
 import type { DaemonMetrics } from "./daemonProtocol";
@@ -329,4 +330,41 @@ test("the interrupt chord is recognized from a decoded event, not a raw byte", (
     kind: "chord", codepoint: 0x63, ctrl: true, alt: false, shift: true, meta: false, superKey: false,
   })).toBe(false);
   expect(isInterruptChord({ kind: "text", text: "\x03" })).toBe(false);
+});
+
+test("the url modal is centered and shaped like a herdr dialog", () => {
+  const modal = renderUrlModal({ columns: 100, rows: 40, value: "", selectedAll: false });
+
+  expect(modal.lines[0]).toContain("open url");
+  expect(modal.lines[0].startsWith("┌")).toBe(true);
+  expect(modal.lines.at(-1)!.startsWith("└")).toBe(true);
+  expect(modal.lines.some((l) => l.includes("↵ open") && l.includes("esc cancel"))).toBe(true);
+  for (const line of modal.lines) {
+    expect([...line]).toHaveLength(56);
+  }
+  // centered: (100 - 56) / 2 + 1
+  expect(modal.left).toBe(23);
+  expect(modal.top).toBe(Math.floor((40 - 7) / 2) + 1);
+});
+
+test("the url modal shrinks to fit a narrow pane without overflowing", () => {
+  for (const columns of [80, 60, 40, 24]) {
+    const modal = renderUrlModal({ columns, rows: 20, value: "x".repeat(200), selectedAll: false });
+    for (const line of modal.lines) {
+      expect([...line].length).toBeLessThanOrEqual(columns);
+    }
+    expect(modal.left).toBeGreaterThanOrEqual(1);
+    expect(modal.caretColumn).toBeLessThanOrEqual(columns);
+  }
+});
+
+// A long URL must scroll so the caret stays visible, rather than being cut at
+// the head and hiding what is being typed.
+test("a long url keeps its tail visible", () => {
+  const value = "https://example.test/" + "segment/".repeat(30);
+  const modal = renderUrlModal({ columns: 100, rows: 40, value, selectedAll: false });
+  const field = modal.lines[2];
+
+  expect(field).toContain(value.slice(-20));
+  expect([...field]).toHaveLength(56);
 });
