@@ -12,6 +12,11 @@ import {
   DEFAULT_SCREENCAST_EVERY_NTH_FRAME,
   configuredScreencastEveryNthFrame,
 } from "./screencastCadence";
+import {
+  configuredAckPolicy,
+  DEFAULT_INTERACTIVE_FPS,
+  DEFAULT_PASSIVE_FPS,
+} from "./screencastFps";
 import type {
   AutomationResponse,
   BrowserViewResponse,
@@ -578,8 +583,14 @@ export function daemonConfigMatches(state: DaemonState): boolean {
   const cadenceMatches =
     (state.screencastEveryNthFrame ?? DEFAULT_SCREENCAST_EVERY_NTH_FRAME) ===
     configuredScreencastEveryNthFrame();
+  // The ack policy is applied when the daemon builds its screencast state, so
+  // a changed FPS ceiling only takes effect on a fresh daemon.
+  const ackPolicy = configuredAckPolicy();
+  const fpsMatches =
+    (state.passiveFps ?? DEFAULT_PASSIVE_FPS) === ackPolicy.passiveFps &&
+    (state.interactiveFps ?? DEFAULT_INTERACTIVE_FPS) === ackPolicy.interactiveFps;
   const profileMatches = state.profileDir === chromeProfileDir();
-  return captureBackendMatches && cadenceMatches && profileMatches;
+  return captureBackendMatches && cadenceMatches && fpsMatches && profileMatches;
 }
 
 async function readDaemonState(): Promise<DaemonState | null> {

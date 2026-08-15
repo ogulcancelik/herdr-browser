@@ -20,5 +20,11 @@ test("capture scale reduces raster bounds without changing viewport inputs", () 
     maxWidth: 534,
     maxHeight: 594,
   });
-  expect(scaledCaptureSize(1068, 1188, 1)).toBeNull();
+  // Scale 1 still bounds the screencast to the raster the pane will display,
+  // instead of letting Chrome encode whatever the surface happens to be.
+  expect(scaledCaptureSize(1068, 1188, 1)).toEqual({
+    maxWidth: 1068,
+    maxHeight: 1188,
+  });
+  expect(scaledCaptureSize(1068, 1188, Number.NaN)).toBeNull();
 });

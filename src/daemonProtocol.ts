@@ -16,6 +16,8 @@ export type DaemonState = {
   startedAt: string;
   captureBackend?: CaptureBackend;
   screencastEveryNthFrame?: 1 | 2;
+  passiveFps?: number;
+  interactiveFps?: number;
   profileDir?: string;
   chromePid?: number | null;
 };

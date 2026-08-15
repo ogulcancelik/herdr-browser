@@ -34,12 +34,15 @@ export function configuredCaptureScale(env: NodeJS.ProcessEnv = process.env): nu
   return validCaptureScale(value) ? value : DEFAULT_CAPTURE_SCALE;
 }
 
+// Bounds the screencast even at scale 1. Chrome otherwise encodes whatever the
+// surface happens to be, so a pane whose raster is smaller than the surface
+// pays for pixels it will never display.
 export function scaledCaptureSize(
   width: number,
   height: number,
   scale: number,
 ): { maxWidth: number; maxHeight: number } | null {
-  if (!validCaptureScale(scale) || scale === 1) {
+  if (!validCaptureScale(scale)) {
     return null;
   }
   return {

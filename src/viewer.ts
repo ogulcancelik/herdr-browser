@@ -113,7 +113,19 @@ type RenderContext = {
     active: boolean;
     stream: PaneGraphicsStream | null;
     streamDisabled: boolean;
-    directDisabled: boolean;
+    // Backoff deadline for a failed /graphics-stream POST, as an epoch
+    // timestamp; 0 means the path is available. This used to be a boolean that
+    // latched permanently, so a pane that lost its stream once kept showing a
+    // single frozen frame for the rest of its life.
+    directDisabledUntil: number;
+    directBackoffMs: number;
+    // Involuntary stream loss (Herdr closes the stream from its side) is paced
+    // separately, because a successful POST must clear the POST-failure
+    // backoff immediately, while a stream that keeps dying right after a
+    // successful POST must still be throttled — otherwise recovery becomes a
+    // permanent once-per-poll reconnect loop.
+    recoveryRetryAt: number;
+    recoveryBackoffMs: number;
     transport: "daemon-stream" | "stream" | "api" | null;
     // Last placement/capture successfully POSTed to /graphics-stream while
     // active, so unchanged rerenders (e.g. every keystroke) can skip re-POSTing.
@@ -219,7 +231,10 @@ async function main() {
         active: false,
         stream: null,
         streamDisabled: false,
-        directDisabled: false,
+        directDisabledUntil: 0,
+        directBackoffMs: 0,
+        recoveryRetryAt: 0,
+        recoveryBackoffMs: 0,
         transport: null,
         lastStreamParams: null,
       }
@@ -335,7 +350,11 @@ async function renderDaemonGraphicsStream(
   if (context.graphicsTransport === "direct-kitty") {
     return false;
   }
-  if (!context.paneGraphics || context.paneGraphics.disabled || context.paneGraphics.directDisabled) {
+  if (
+    !context.paneGraphics ||
+    context.paneGraphics.disabled ||
+    directStreamInBackoff(context.paneGraphics)
+  ) {
     return false;
   }
   const placement: PaneGraphicsPlacement = {
@@ -348,7 +367,8 @@ async function renderDaemonGraphicsStream(
   // this; skip the POST when the stream is already active with the same
   // placement/capture instead of re-establishing it every time. The status
   // poll detects stream loss (metrics.graphics_stream.active === false) and
-  // resets `active`/`directDisabled`, which forces the POST below again.
+  // clears `active`/`transport`/`lastStreamParams`, which forces the POST
+  // below again, paced by `recoveryRetryAt`.
   if (
     context.paneGraphics.active &&
     context.paneGraphics.transport === "daemon-stream" &&
@@ -365,16 +385,112 @@ async function renderDaemonGraphicsStream(
     context.paneGraphics.active = true;
     context.paneGraphics.transport = "daemon-stream";
     context.paneGraphics.lastStreamParams = { placement, capture };
+    context.paneGraphics.directDisabledUntil = 0;
+    context.paneGraphics.directBackoffMs = 0;
     return true;
   } catch (error) {
-    context.paneGraphics.directDisabled = true;
+    const firstFailure = context.paneGraphics.directBackoffMs === 0;
+    const backoffMs = nextDirectStreamBackoffMs(context.paneGraphics.directBackoffMs);
+    context.paneGraphics.directBackoffMs = backoffMs;
+    context.paneGraphics.directDisabledUntil = Date.now() + backoffMs;
     context.paneGraphics.lastStreamParams = null;
-    await stopGraphicsStream().catch(() => {});
-    process.stderr.write(
-      `daemon graphics stream disabled: ${error instanceof Error ? error.message : String(error)}\n`,
-    );
+    // Not awaited: this render still owes the pane a frame through the
+    // fallback path, and the stop shares the same 10s daemon timeout that just
+    // elapsed. Awaiting it here would hold `rendering` — and so block the
+    // status poll and every input render — for a second timeout.
+    void stopGraphicsStream().catch(() => {});
+    // Only the first failure of a sequence is reported. This writes into the
+    // pane's own alternate screen, and the retry now repeats for the life of
+    // an unavailable stream rather than happening once.
+    if (firstFailure) {
+      process.stderr.write(
+        `daemon graphics stream failed, retrying: ${
+          error instanceof Error ? error.message : String(error)
+        }\n`,
+      );
+    }
     return false;
   }
+}
+
+// Deliberately short at the low end: a resize now restarts the screencast, and
+// that can fail transiently (e.g. the active tab is being swapped), so the
+// first retry should be quick enough not to be seen. The ceiling is what keeps
+// a permanently unavailable stream from costing a render per second.
+export const DIRECT_STREAM_MIN_BACKOFF_MS = 500;
+export const DIRECT_STREAM_MAX_BACKOFF_MS = 30_000;
+
+export function nextDirectStreamBackoffMs(currentMs: number): number {
+  return currentMs <= 0
+    ? DIRECT_STREAM_MIN_BACKOFF_MS
+    : Math.min(currentMs * 2, DIRECT_STREAM_MAX_BACKOFF_MS);
+}
+
+function directStreamInBackoff(
+  paneGraphics: { directDisabledUntil: number },
+  now: number = Date.now(),
+): boolean {
+  return now < paneGraphics.directDisabledUntil;
+}
+
+// The daemon reports no live graphics stream, so the pane is showing whatever
+// frame it last painted. Recovery deliberately does NOT require the pane to
+// still believe it is on "daemon-stream": as soon as renderOnce falls back,
+// transport is already "stream", "api", or null, so gating recovery on it is
+// exactly what left panes frozen on a single frame indefinitely. The retry
+// rate is bounded by the backoff deadline instead.
+export function shouldRecoverDaemonStream(
+  context: {
+    graphicsTransport: GraphicsTransport;
+    paneGraphics: DaemonStreamRecoveryState | null;
+  },
+  metrics: DaemonMetrics | null,
+  now: number = Date.now(),
+): boolean {
+  if (context.graphicsTransport === "direct-kitty") {
+    return false;
+  }
+  const paneGraphics = context.paneGraphics;
+  if (!paneGraphics || paneGraphics.disabled) {
+    return false;
+  }
+  if (!metrics || metrics.graphics_stream.active) {
+    return false;
+  }
+  // Both deadlines apply: re-establishing is pointless while the POST itself
+  // is backing off, and a stream that keeps dying must not be retried on every
+  // poll just because each POST reports success.
+  return !directStreamInBackoff(paneGraphics, now) && now >= paneGraphics.recoveryRetryAt;
+}
+
+export type DaemonStreamRecoveryState = {
+  disabled: boolean;
+  directDisabledUntil: number;
+  recoveryRetryAt: number;
+  recoveryBackoffMs: number;
+};
+
+// Called once per status poll with the daemon's own view of the stream.
+// Returns whether the caller should re-establish now, and carries the pacing
+// state forward: a stream that outlives the point at which we would have
+// retried has proven healthy, so its backoff is forgotten.
+export function noteDaemonStreamHealth(
+  paneGraphics: DaemonStreamRecoveryState,
+  streamActive: boolean,
+  recovering: boolean,
+  now: number = Date.now(),
+): void {
+  if (streamActive) {
+    if (now >= paneGraphics.recoveryRetryAt) {
+      paneGraphics.recoveryBackoffMs = 0;
+    }
+    return;
+  }
+  if (!recovering) {
+    return;
+  }
+  paneGraphics.recoveryBackoffMs = nextDirectStreamBackoffMs(paneGraphics.recoveryBackoffMs);
+  paneGraphics.recoveryRetryAt = now + paneGraphics.recoveryBackoffMs;
 }
 
 export function sameStreamParams(
@@ -708,16 +824,26 @@ async function watchResize(
     try {
       const info = await refreshStatus(context);
       const metrics = await refreshMetrics(context);
-      if (
-        context.paneGraphics?.transport === "daemon-stream" &&
-        metrics &&
-        !metrics.graphics_stream.active
-      ) {
-        context.paneGraphics.active = false;
-        context.paneGraphics.transport = null;
-        context.paneGraphics.directDisabled = false;
-        await rerender({ clearScreen: false, deletePrevious: false });
-        return;
+      if (context.paneGraphics && metrics) {
+        const recovering = shouldRecoverDaemonStream(context, metrics);
+        noteDaemonStreamHealth(
+          context.paneGraphics,
+          metrics.graphics_stream.active,
+          recovering,
+        );
+        if (recovering) {
+          context.paneGraphics.active = false;
+          context.paneGraphics.transport = null;
+          context.paneGraphics.lastStreamParams = null;
+          // The viewer's own fallback socket is deliberately left alone. It is
+          // opened once and reused (`stream ??=`), so recovery does not leak
+          // one per attempt, and closing it here would race a render suspended
+          // in sendFrame — whose rejection sets `streamDisabled`, which is
+          // never cleared. That would trade this pane's frozen-frame latch for
+          // a permanent downgrade to the slower per-frame API transport.
+          await rerender({ clearScreen: false, deletePrevious: false });
+          return;
+        }
       }
       if (info.url !== current.url || info.title !== current.title || !sameTabs(info.tabs, current.tabs)) {
         await rerender({

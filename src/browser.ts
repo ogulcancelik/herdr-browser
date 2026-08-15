@@ -9,6 +9,7 @@ import {
 } from "./captureBackend";
 import { configuredScreencastEveryNthFrame } from "./screencastCadence";
 import { ScreencastAckPacer, type ScreencastCapacityGate } from "./screencastAckPacer";
+import { configuredAckPolicy } from "./screencastFps";
 
 type CreateTargetResult = {
   targetId: string;
@@ -815,8 +816,11 @@ export async function startScreencast(
   return await ensureScreencast(session, capture);
 }
 
-export async function stopScreencast(session: BrowserSession): Promise<void> {
-  await stopActiveScreencast(session, true);
+export async function stopScreencast(
+  session: BrowserSession,
+  clearCapture = true,
+): Promise<void> {
+  await stopActiveScreencast(session, clearCapture);
 }
 
 export function onScreencastFrame(
@@ -1213,7 +1217,7 @@ function createScreencastState(): ScreencastState {
     invalidatedFrameCount: 0,
     waiters: [],
     listeners: new Set(),
-    ackPacer: new ScreencastAckPacer(),
+    ackPacer: new ScreencastAckPacer(configuredAckPolicy()),
   };
 }
 

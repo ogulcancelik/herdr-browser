@@ -1,6 +1,18 @@
 import { expect, test } from "bun:test";
 
-import { pageRows, renderToolbar, sameStreamParams, toolbarActionsFromMouseEvents } from "./viewer";
+import {
+  DIRECT_STREAM_MAX_BACKOFF_MS,
+  DIRECT_STREAM_MIN_BACKOFF_MS,
+  nextDirectStreamBackoffMs,
+  noteDaemonStreamHealth,
+  pageRows,
+  renderToolbar,
+  sameStreamParams,
+  shouldRecoverDaemonStream,
+  toolbarActionsFromMouseEvents,
+  type DaemonStreamRecoveryState,
+} from "./viewer";
+import type { DaemonMetrics } from "./daemonProtocol";
 
 const tabs = [
   { targetId: "one", title: "First", url: "https://one.test", active: true },
@@ -97,4 +109,114 @@ test("sameStreamParams detects a placement or capture change", () => {
   expect(sameStreamParams({ placement, capture }, { ...placement, gridCols: 101 }, capture)).toBe(false);
   expect(sameStreamParams({ placement, capture }, placement, { maxWidth: 801, maxHeight: 600 })).toBe(false);
   expect(sameStreamParams({ placement, capture }, placement, null)).toBe(false);
+});
+
+const metricsWithStream = (active: boolean) =>
+  ({ graphics_stream: { active } } as DaemonMetrics);
+
+const paneGraphics = (overrides: Partial<DaemonStreamRecoveryState> = {}) => ({
+  disabled: false,
+  directDisabledUntil: 0,
+  recoveryRetryAt: 0,
+  recoveryBackoffMs: 0,
+  ...overrides,
+});
+
+// Regression: a pane that lost its stream fell back to the "stream"/"api"
+// transport, and the old recovery check required transport === "daemon-stream".
+// It therefore never fired again and the pane showed one frozen frame forever.
+test("daemon stream recovery does not depend on the pane's current transport", () => {
+  expect(shouldRecoverDaemonStream(
+    { graphicsTransport: "herdr-stream", paneGraphics: paneGraphics() },
+    metricsWithStream(false),
+    1_000,
+  )).toBe(true);
+});
+
+test("daemon stream recovery waits for the POST-failure backoff deadline", () => {
+  const pane = paneGraphics({ directDisabledUntil: 5_000 });
+  expect(shouldRecoverDaemonStream(
+    { graphicsTransport: "herdr-stream", paneGraphics: pane },
+    metricsWithStream(false),
+    4_999,
+  )).toBe(false);
+  expect(shouldRecoverDaemonStream(
+    { graphicsTransport: "herdr-stream", paneGraphics: pane },
+    metricsWithStream(false),
+    5_000,
+  )).toBe(true);
+});
+
+test("daemon stream recovery waits for the involuntary-loss retry deadline", () => {
+  const pane = paneGraphics({ recoveryRetryAt: 8_000 });
+  expect(shouldRecoverDaemonStream(
+    { graphicsTransport: "herdr-stream", paneGraphics: pane },
+    metricsWithStream(false),
+    7_999,
+  )).toBe(false);
+  expect(shouldRecoverDaemonStream(
+    { graphicsTransport: "herdr-stream", paneGraphics: pane },
+    metricsWithStream(false),
+    8_000,
+  )).toBe(true);
+});
+
+test("daemon stream recovery stays out of the way when it cannot help", () => {
+  const live = { graphicsTransport: "herdr-stream" as const, paneGraphics: paneGraphics() };
+  expect(shouldRecoverDaemonStream(live, metricsWithStream(true), 1_000)).toBe(false);
+  expect(shouldRecoverDaemonStream(live, null, 1_000)).toBe(false);
+  expect(shouldRecoverDaemonStream(
+    { graphicsTransport: "direct-kitty", paneGraphics: paneGraphics() },
+    metricsWithStream(false),
+    1_000,
+  )).toBe(false);
+  expect(shouldRecoverDaemonStream(
+    { graphicsTransport: "herdr-stream", paneGraphics: paneGraphics({ disabled: true }) },
+    metricsWithStream(false),
+    1_000,
+  )).toBe(false);
+  expect(shouldRecoverDaemonStream(
+    { graphicsTransport: "herdr-stream", paneGraphics: null },
+    metricsWithStream(false),
+    1_000,
+  )).toBe(false);
+});
+
+// Regression: a stream that Herdr closes right after every successful POST
+// would otherwise be re-established once per status poll, forever, because a
+// successful POST cleared the backoff. Each loss must escalate.
+test("repeated involuntary stream loss escalates the retry interval", () => {
+  const pane = paneGraphics();
+  noteDaemonStreamHealth(pane, false, true, 1_000);
+  expect(pane.recoveryBackoffMs).toBe(DIRECT_STREAM_MIN_BACKOFF_MS);
+  expect(pane.recoveryRetryAt).toBe(1_000 + DIRECT_STREAM_MIN_BACKOFF_MS);
+
+  noteDaemonStreamHealth(pane, false, true, 2_000);
+  expect(pane.recoveryBackoffMs).toBe(DIRECT_STREAM_MIN_BACKOFF_MS * 2);
+  expect(pane.recoveryRetryAt).toBe(2_000 + DIRECT_STREAM_MIN_BACKOFF_MS * 2);
+});
+
+test("a loss observed inside the retry window does not escalate", () => {
+  const pane = paneGraphics({ recoveryRetryAt: 9_000, recoveryBackoffMs: 4_000 });
+  noteDaemonStreamHealth(pane, false, false, 5_000);
+  expect(pane.recoveryBackoffMs).toBe(4_000);
+  expect(pane.recoveryRetryAt).toBe(9_000);
+});
+
+test("a stream that outlives its retry deadline clears the escalation", () => {
+  const pane = paneGraphics({ recoveryRetryAt: 4_000, recoveryBackoffMs: 8_000 });
+  noteDaemonStreamHealth(pane, true, false, 3_999);
+  expect(pane.recoveryBackoffMs).toBe(8_000);
+  noteDaemonStreamHealth(pane, true, false, 4_000);
+  expect(pane.recoveryBackoffMs).toBe(0);
+});
+
+test("direct stream backoff doubles from the minimum and is capped", () => {
+  expect(nextDirectStreamBackoffMs(0)).toBe(DIRECT_STREAM_MIN_BACKOFF_MS);
+  expect(nextDirectStreamBackoffMs(DIRECT_STREAM_MIN_BACKOFF_MS))
+    .toBe(DIRECT_STREAM_MIN_BACKOFF_MS * 2);
+  expect(nextDirectStreamBackoffMs(DIRECT_STREAM_MAX_BACKOFF_MS))
+    .toBe(DIRECT_STREAM_MAX_BACKOFF_MS);
+  expect(nextDirectStreamBackoffMs(DIRECT_STREAM_MAX_BACKOFF_MS * 4))
+    .toBe(DIRECT_STREAM_MAX_BACKOFF_MS);
 });

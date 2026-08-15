@@ -162,6 +162,8 @@ Example configuration:
   "captureBackend": "screenshot",
   "screencastEveryNthFrame": 1,
   "screencastPollMs": 250,
+  "passiveFps": 15,
+  "interactiveFps": 30,
   "profileRoot": "/absolute/path/to/herdr-browser-profiles"
 }
 ```
@@ -188,6 +190,14 @@ frame pipeline itself and rarely need changing. `captureBackend` selects
 the live pane stream uses screencast regardless. `screencastEveryNthFrame`
 accepts `1` or `2` and halves the producer rate at `2`. `screencastPollMs`
 accepts `50` through `5000` and defaults to `250`.
+
+`passiveFps` and `interactiveFps` set the ack-pacing ceilings described under
+[Rendering](#rendering). Both accept whole rates from `1` through `120` and
+default to `15` and `30`. Lowering `passiveFps` is the cheapest way to cut the
+cost of a pane you want visible but do not need smooth; `interactiveFps` is
+raised to `passiveFps` when configured below it. Because the pacer is built
+when the daemon starts its browser session, a changed ceiling applies to the
+next daemon: close every browser pane before reopening one.
 
 Chrome profiles persist by default under the plugin state directory and are
 isolated by Herdr session. `profileRoot` optionally changes the parent
@@ -251,8 +261,24 @@ Frames come from CDP screencast and reach the terminal through Herdr's pane
 graphics stream. Capture is paint-driven and paced by delaying
 `Page.screencastFrameAck`, which applies backpressure before Chromium encodes
 another frame instead of discarding frames after the cost is already paid. The
-passive ceiling is 15 FPS; direct input raises it to 30 FPS for 750 ms and then
-returns to the passive rate. A settled page emits close to nothing.
+passive ceiling is `passiveFps` (15 by default); direct input raises it to
+`interactiveFps` (30) for 750 ms and then returns to the passive rate. A
+settled page emits close to nothing.
+
+The screencast is bounded to the raster the pane displays. At the default
+`captureScale` the surface already matches that raster, so the bound is
+normally a no-op and exists to keep a mismatch from silently costing encode
+work; `captureScale` shrinks it below the raster, which is where the saving
+comes from. On-demand captures are bounded only under `captureBackend`
+`screencast`, which reuses the newest streamed frame; the `screenshot` backend
+always captures the full surface.
+
+If the pane graphics stream is lost — Herdr can close it from its side — the
+viewer re-establishes it, and releases the screencast in the meantime so
+Chromium is not encoding frames for a consumer that is gone. Repeated loss
+backs off from 500 ms to 30 s, so a stream that cannot stay up degrades to an
+occasional repaint rather than a reconnect every second. Set `showDiagnostics`
+to watch this: `sent=` stops advancing while a pane is not streaming.
 
 ## Local Smoke Test
 

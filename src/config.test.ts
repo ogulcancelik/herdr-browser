@@ -16,6 +16,8 @@ test("normalizeConfig returns defaults for invalid config", () => {
     captureScale: 1,
     screencastEveryNthFrame: 1,
     screencastPollMs: 250,
+    passiveFps: 15,
+    interactiveFps: 30,
     profileRoot: null,
   });
 });
@@ -31,6 +33,8 @@ test("normalizeConfig accepts supported pane options", () => {
     captureScale: 0.5,
     screencastEveryNthFrame: 2,
     screencastPollMs: 500,
+    passiveFps: 10,
+    interactiveFps: 24,
     profileRoot: "/tmp/herdr-browser-profiles",
   })).toEqual({
     linkOpenPlacement: "overlay",
@@ -42,6 +46,8 @@ test("normalizeConfig accepts supported pane options", () => {
     captureScale: 0.5,
     screencastEveryNthFrame: 2,
     screencastPollMs: 500,
+    passiveFps: 10,
+    interactiveFps: 24,
     profileRoot: "/tmp/herdr-browser-profiles",
   });
 });
@@ -55,6 +61,8 @@ test("normalizeConfig ignores unsupported pane options", () => {
     captureScale: 0.05,
     screencastEveryNthFrame: 3,
     screencastPollMs: 10,
+    passiveFps: 0,
+    interactiveFps: 500,
     profileRoot: "  ",
   })).toEqual({
     linkOpenPlacement: "split",
@@ -66,6 +74,8 @@ test("normalizeConfig ignores unsupported pane options", () => {
     captureScale: 1,
     screencastEveryNthFrame: 1,
     screencastPollMs: 250,
+    passiveFps: 15,
+    interactiveFps: 30,
     profileRoot: null,
   });
 });
