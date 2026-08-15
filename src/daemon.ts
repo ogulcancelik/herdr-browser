@@ -1186,7 +1186,13 @@ function resetGraphicsStreamMetrics(metrics: Omit<DaemonMetrics, "ok">["graphics
   Object.assign(metrics, createGraphicsStreamMetrics());
 }
 
-main().catch((error) => {
-  console.error(error instanceof Error ? error.message : String(error));
-  process.exit(1);
-});
+// Guarded like viewer.ts. The daemon is spawned as the entry script
+// (daemonClient.startDaemonProcess), so this is true in production, while
+// importing the module for a test no longer launches Chrome and races the
+// running daemon for the profile SingletonLock.
+if (import.meta.main) {
+  main().catch((error) => {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exit(1);
+  });
+}
