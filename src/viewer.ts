@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 
 import { StringDecoder } from "node:string_decoder";
+import { spawn } from "node:child_process";
 
 import {
   back,
@@ -9,6 +10,7 @@ import {
   closeView,
   createTab,
   createView,
+  devtoolsUrl,
   ensureView,
   forward,
   heartbeatView,
@@ -55,7 +57,32 @@ import type { BrowserTabInfo, DaemonMetrics, DaemonStatus } from "./daemonProtoc
 import { loadConfig, saveBrowserZoom } from "./config";
 import { WheelDispatcher } from "./wheelDispatcher";
 
-const TOOLBAR_ROWS = 2;
+// The navigation row is always drawn; the tab strip is added only when more
+// than one tab exists. Derived from the last known tab list so the page
+// geometry can be computed before this render's status arrives — a tab-count
+// change costs one frame of lag and corrects itself on the next render.
+const NAV_ROWS = 1;
+const TAB_STRIP_ROWS = 1;
+
+export function toolbarRowsForTabs(tabCount: number): number {
+  return tabCount > 1 ? NAV_ROWS + TAB_STRIP_ROWS : NAV_ROWS;
+}
+
+// DevTools has no terminal representation, so it opens in the desktop browser
+// against this view's page target. The pane keeps its own CDP session; the
+// frontend simply attaches as an additional client.
+async function openDevtools(): Promise<void> {
+  try {
+    const url = await devtoolsUrl();
+    const opener = process.platform === "darwin" ? "open" : "xdg-open";
+    const child = spawn(opener, [url], { stdio: "ignore", detached: true });
+    child.unref();
+  } catch (error) {
+    process.stderr.write(
+      `devtools unavailable: ${error instanceof Error ? error.message : String(error)}\n`,
+    );
+  }
+}
 const RESIZE_POLL_MS = 250;
 const RESIZE_DEBOUNCE_MS = 150;
 const MIN_RENDER_INTERVAL_MS = 50;
@@ -97,6 +124,8 @@ type RenderOptions = {
 
 type RenderContext = {
   viewId: string;
+  // Rows the toolbar currently occupies; see toolbarRowsForTabs.
+  toolbarRows: number;
   graphicsTransport: GraphicsTransport;
   browserZoom: number;
   showDiagnostics: boolean;
@@ -166,6 +195,7 @@ type ToolbarAction =
   | { kind: "new-tab" }
   | { kind: "close-tab"; targetId: string }
   | { kind: "focus-url" }
+  | { kind: "devtools" }
   | { kind: "switch-tab"; targetId: string };
 
 type ToolbarLayout = {
@@ -177,6 +207,10 @@ type ToolbarLayout = {
   }>;
   urlRow: number;
   urlStartColumn: number;
+  // How many terminal rows the toolbar occupies. The navigation row is always
+  // present; the tab strip is added only when there is more than one tab, so a
+  // single-tab pane spends one row on chrome instead of two.
+  rows: number;
 };
 
 type ViewportMetrics = {
@@ -218,6 +252,7 @@ async function main() {
   const paneGraphicsTarget = paneGraphicsTargetFromEnv();
   const renderContext: RenderContext = {
     viewId,
+    toolbarRows: NAV_ROWS,
     graphicsTransport: configuredGraphicsTransport(),
     browserZoom: config.browserZoom,
     showDiagnostics: config.showDiagnostics,
@@ -270,7 +305,8 @@ async function renderOnce(
   context: RenderContext,
 ): Promise<RenderState> {
   const size = terminalImageSize();
-  const imageRows = pageRows(size.rows, context.showDiagnostics);
+  context.toolbarRows = toolbarRowsForTabs(context.latestStatus?.tabs?.length ?? 0);
+  const imageRows = pageRows(size.rows, context.showDiagnostics, context.toolbarRows);
   const imageSize = {
     columns: size.columns,
     rows: imageRows,
@@ -313,7 +349,7 @@ async function renderOnce(
       ? context.paneGraphics?.transport ?? "native"
       : "kitty-pty";
     if (!renderedViaPaneGraphics) {
-      process.stdout.write(`\x1b[${TOOLBAR_ROWS + 1};1H`);
+      process.stdout.write(`\x1b[${context.toolbarRows + 1};1H`);
       process.stdout.write(encodeKittyPng(png, {
         columns: size.columns,
         rows: imageRows,
@@ -359,7 +395,7 @@ async function renderDaemonGraphicsStream(
   }
   const placement: PaneGraphicsPlacement = {
     viewportCol: 0,
-    viewportRow: TOOLBAR_ROWS,
+    viewportRow: context.toolbarRows,
     gridCols: imageSize.columns,
     gridRows: imageSize.rows,
   };
@@ -543,7 +579,7 @@ async function renderPaneGraphics(
     image,
     placement: {
       viewportCol: 0,
-      viewportRow: TOOLBAR_ROWS,
+      viewportRow: context.toolbarRows,
       gridCols: imageSize.columns,
       gridRows: imageSize.rows,
     },
@@ -688,7 +724,7 @@ async function watchResize(
     const parsed = parseSgrMouseInput(rawInput, {
       columns: current.size.columns,
       rows: current.imageRows,
-      rowOffset: TOOLBAR_ROWS,
+      rowOffset: current.toolbar.rows,
       viewport: current.viewport,
     });
     mouseInput = parsed.remainder;
@@ -944,6 +980,10 @@ async function dispatchToolbarAction(
       await createTab();
     } else if (action.kind === "close-tab") {
       await closeTab(action.targetId);
+    } else if (action.kind === "devtools") {
+      await openDevtools();
+      // Nothing in the pane changed; the frontend opened elsewhere.
+      return false;
     } else {
       await switchTab(action.targetId);
     }
@@ -1183,7 +1223,8 @@ function renderSessionEndedScreen(): void {
   ];
   process.stdout.write("\x1b[2J\x1b[H");
   lines.forEach((line, index) => {
-    process.stdout.write(`\x1b[${TOOLBAR_ROWS + 1 + index};1H${statusText(line, size.columns)}\r`);
+    // The toolbar is not drawn on this screen; NAV_ROWS is just a top margin.
+    process.stdout.write(`\x1b[${NAV_ROWS + 1 + index};1H${statusText(line, size.columns)}\r`);
   });
 }
 
@@ -1533,6 +1574,11 @@ function writeDiagnosticsLine(
   process.stdout.write(`\x1b[${size.rows};1H${statusText(value, size.columns)}\r`);
 }
 
+// A minimal navigation row — back, forward, reload, URL, DevTools — with the
+// tab strip promoted above it only when more than one tab exists. Stop and the
+// zoom controls moved into the overflow of that design deliberately: they are
+// reachable from the keyboard, and every row spent on chrome is a row of page
+// the pane cannot show.
 export function renderToolbar(options: {
   columns: number;
   url: string;
@@ -1542,6 +1588,8 @@ export function renderToolbar(options: {
   text: string;
   layout: ToolbarLayout;
 } {
+  const showTabs = options.tabs.length > 1;
+  const navRow = showTabs ? 2 : 1;
   const tabParts: string[] = [];
   const controlParts: string[] = [];
   const actions: ToolbarLayout["actions"] = [];
@@ -1554,7 +1602,8 @@ export function renderToolbar(options: {
     label: string,
     action: ToolbarAction,
   ) => {
-    let column = row === 1 ? tabColumn : controlColumn;
+    const isTabRow = parts === tabParts;
+    let column = isTabRow ? tabColumn : controlColumn;
     if (column > 1) {
       parts.push(" ");
       column += 1;
@@ -1568,7 +1617,7 @@ export function renderToolbar(options: {
       endColumn: column - 1,
       action,
     });
-    if (row === 1) {
+    if (isTabRow) {
       tabColumn = column;
     } else {
       controlColumn = column;
@@ -1577,7 +1626,9 @@ export function renderToolbar(options: {
 
   const newTabWidth = 4;
   const maxTabEnd = Math.max(1, options.columns - newTabWidth);
-  const range = visibleTabRange(options.tabs, maxTabEnd);
+  const range = showTabs
+    ? visibleTabRange(options.tabs, maxTabEnd)
+    : { start: 0, end: -1 };
   if (range.start > 0) {
     tabParts.push("[..]");
     tabColumn += 4;
@@ -1597,7 +1648,7 @@ export function renderToolbar(options: {
       action: { kind: "close-tab", targetId: tab.targetId },
     });
   }
-  if (range.end < options.tabs.length - 1) {
+  if (showTabs && range.end < options.tabs.length - 1) {
     if (tabColumn > 1) {
       tabParts.push(" ");
       tabColumn += 1;
@@ -1605,27 +1656,52 @@ export function renderToolbar(options: {
     tabParts.push("[..]");
     tabColumn += 4;
   }
-  addButton(1, tabParts, "[+]", { kind: "new-tab" });
+  if (showTabs) {
+    addButton(1, tabParts, "[+]", { kind: "new-tab" });
+  }
 
-  addButton(2, controlParts, "[<]", { kind: "back" });
-  addButton(2, controlParts, "[>]", { kind: "forward" });
-  addButton(2, controlParts, "[R]", { kind: "reload" });
-  addButton(2, controlParts, "[Stop]", { kind: "stop" });
-  addButton(2, controlParts, "[-]", { kind: "zoom-out" });
-  addButton(2, controlParts, "[+]", { kind: "zoom-in" });
+  addButton(navRow, controlParts, "[<]", { kind: "back" });
+  addButton(navRow, controlParts, "[>]", { kind: "forward" });
+  addButton(navRow, controlParts, "[R]", { kind: "reload" });
 
-  controlParts.push(" ");
-  controlColumn += 1;
+  controlParts.push(" │ ");
+  controlColumn += 3;
   const urlStartColumn = controlColumn;
   const value = options.input.focused
     ? `${options.input.value}${options.input.selectedAll ? " <all>" : "_"}`
     : options.url;
+
+  // DevTools is pinned to the right edge, like the trailing controls in a
+  // desktop browser toolbar. It is laid out last so it can claim its columns
+  // regardless of how long the URL is, and the URL is truncated to fit.
+  const devtoolsLabel = "[DevTools]";
+  const navPrefix = `${controlParts.join("")}`;
+  const devtoolsStart = Math.max(
+    navPrefix.length + 1,
+    options.columns - devtoolsLabel.length + 1,
+  );
+  const urlRoom = Math.max(0, devtoolsStart - urlStartColumn - 1);
+  const shownValue = value.length > urlRoom ? compactText(value, urlRoom) : value;
+  const gap = Math.max(0, devtoolsStart - (urlStartColumn + shownValue.length));
+  const navText = `${navPrefix}${shownValue}${" ".repeat(gap)}${devtoolsLabel}`;
+  actions.push({
+    row: navRow,
+    startColumn: devtoolsStart,
+    endColumn: devtoolsStart + devtoolsLabel.length - 1,
+    action: { kind: "devtools" },
+  });
+
+  const rows = showTabs ? 2 : 1;
+  const text = showTabs
+    ? `${statusText(tabParts.join(""), options.columns)}\r\n${statusText(navText, options.columns)}`
+    : statusText(navText, options.columns);
   return {
-    text: `${statusText(tabParts.join(""), options.columns)}\r\n${statusText(`${controlParts.join("")}${value}`, options.columns)}`,
+    text,
     layout: {
       actions,
-      urlRow: 2,
+      urlRow: navRow,
       urlStartColumn,
+      rows,
     },
   };
 }
@@ -1667,8 +1743,12 @@ function tabRangeWidth(tabs: BrowserTabInfo[], start: number, end: number): numb
   return width;
 }
 
-export function pageRows(totalRows: number, showDiagnostics: boolean): number {
-  return Math.max(1, totalRows - TOOLBAR_ROWS - (showDiagnostics ? 1 : 0));
+export function pageRows(
+  totalRows: number,
+  showDiagnostics: boolean,
+  toolbarRows: number = NAV_ROWS,
+): number {
+  return Math.max(1, totalRows - toolbarRows - (showDiagnostics ? 1 : 0));
 }
 
 function tabButtonLabel(tab: BrowserTabInfo, index: number): string {

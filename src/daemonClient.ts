@@ -26,6 +26,7 @@ import type {
   DaemonState,
   DaemonStatus,
   DaemonMetrics,
+  DevtoolsResponse,
   ErrorResponse,
   EvalResponse,
   ConsoleResponse,
@@ -296,6 +297,12 @@ export async function consoleEntries(): Promise<ConsoleResponse> {
 export async function metrics(): Promise<DaemonMetrics> {
   const state = await requireRunningDaemon();
   return await request<DaemonMetrics>(state, "GET", "/metrics");
+}
+
+export async function devtoolsUrl(): Promise<string> {
+  const state = await requireRunningDaemon();
+  const response = await request<DevtoolsResponse>(state, "GET", "/devtools");
+  return response.url;
 }
 
 export async function selectorClick(selector: string): Promise<SelectorClickResponse> {

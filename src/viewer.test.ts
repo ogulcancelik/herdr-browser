@@ -10,6 +10,7 @@ import {
   sameStreamParams,
   shouldRecoverDaemonStream,
   toolbarActionsFromMouseEvents,
+  toolbarRowsForTabs,
   type DaemonStreamRecoveryState,
 } from "./viewer";
 import type { DaemonMetrics } from "./daemonProtocol";
@@ -31,9 +32,67 @@ test("browser toolbar renders tabs above navigation and URL controls", () => {
   expect(tabRow).toContain("[1* First][x]");
   expect(tabRow).toContain("[2 Second][x]");
   expect(tabRow).toContain("[+]");
-  expect(controlRow).toContain("[<] [>] [R] [Stop] [-] [+] https://one.test");
+  expect(controlRow).toContain("[<] [>] [R] │ https://one.test");
+  expect(controlRow).toContain("[DevTools]");
   expect(tabRow).toHaveLength(100);
   expect(controlRow).toHaveLength(100);
+  expect(toolbar.layout.rows).toBe(2);
+});
+
+test("a single tab spends one row on chrome, not two", () => {
+  const toolbar = renderToolbar({
+    columns: 100,
+    url: "https://one.test",
+    input: { focused: false, value: "", selectedAll: false },
+    tabs: [tabs[0]],
+  });
+
+  expect(toolbar.text).not.toContain("\r\n");
+  expect(toolbar.text).toContain("[<] [>] [R] │ https://one.test");
+  expect(toolbar.text).not.toContain("[1* First]");
+  expect(toolbar.layout.rows).toBe(1);
+  expect(toolbar.layout.urlRow).toBe(1);
+});
+
+test("toolbar rows follow the tab count", () => {
+  expect(toolbarRowsForTabs(0)).toBe(1);
+  expect(toolbarRowsForTabs(1)).toBe(1);
+  expect(toolbarRowsForTabs(2)).toBe(2);
+  expect(toolbarRowsForTabs(9)).toBe(2);
+});
+
+test("devtools sits at the right edge and is clickable there", () => {
+  const columns = 100;
+  const toolbar = renderToolbar({
+    columns,
+    url: "https://one.test",
+    input: { focused: false, value: "", selectedAll: false },
+    tabs: [tabs[0]],
+  });
+  const devtools = toolbar.layout.actions.find((item) => item.action.kind === "devtools");
+
+  expect(devtools).toBeDefined();
+  expect(devtools!.endColumn).toBe(columns);
+  expect(toolbarActionsFromMouseEvents([
+    { button: 0, column: devtools!.startColumn, row: devtools!.row, released: true },
+  ], toolbar.layout)).toEqual([{ kind: "devtools" }]);
+});
+
+// A URL longer than the space before the DevTools button must be truncated
+// rather than pushing the button off the row (or wrapping the line).
+test("a long URL never displaces the devtools button", () => {
+  const columns = 60;
+  const toolbar = renderToolbar({
+    columns,
+    url: `https://example.test/${"segment/".repeat(20)}`,
+    input: { focused: false, value: "", selectedAll: false },
+    tabs: [tabs[0]],
+  });
+  const devtools = toolbar.layout.actions.find((item) => item.action.kind === "devtools");
+
+  expect(toolbar.text).toHaveLength(columns);
+  expect(toolbar.text).toContain("[DevTools]");
+  expect(devtools!.endColumn).toBe(columns);
 });
 
 test("browser toolbar routes clicks by row", () => {
@@ -86,8 +145,10 @@ test("browser toolbar keeps an overflowing active tab actionable", () => {
 });
 
 test("page rows reserve only browser chrome and enabled diagnostics", () => {
-  expect(pageRows(24, false)).toBe(22);
-  expect(pageRows(24, true)).toBe(21);
+  expect(pageRows(24, false)).toBe(23);
+  expect(pageRows(24, true)).toBe(22);
+  expect(pageRows(24, false, 2)).toBe(22);
+  expect(pageRows(24, true, 2)).toBe(21);
 });
 
 test("sameStreamParams requires prior params to skip a re-POST", () => {

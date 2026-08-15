@@ -22,6 +22,11 @@ export type DaemonState = {
   chromePid?: number | null;
 };
 
+export type DevtoolsResponse = {
+  ok: true;
+  url: string;
+};
+
 export type DaemonHealth = {
   ok: true;
   pid: number;

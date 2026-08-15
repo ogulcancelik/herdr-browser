@@ -67,6 +67,7 @@ import type {
   BrowserViewListResponse,
   BrowserViewSelectionResponse,
   DaemonHealth,
+  DevtoolsResponse,
   ErrorResponse,
   EvalResponse,
   ConsoleResponse,
@@ -490,6 +491,22 @@ async function main() {
 
         if (request.method === "GET" && url.pathname === "/console") {
           return json({ ok: true, entries: consoleEntries(session) } satisfies ConsoleResponse);
+        }
+
+        // Deliberately CDP-free: the DevTools frontend URL is derivable from
+        // the debugging port and the view's target id, so this still answers
+        // when Chrome is too busy to service commands — which is exactly when
+        // someone reaches for DevTools.
+        if (request.method === "GET" && url.pathname === "/devtools") {
+          const targetId = session.targetId;
+          if (!targetId) {
+            return json({ ok: false, error: "view has no active tab" }, 409);
+          }
+          const host = `127.0.0.1:${runtime.chrome.port}`;
+          return json({
+            ok: true,
+            url: `http://${host}/devtools/inspector.html?ws=${host}/devtools/page/${targetId}`,
+          } satisfies DevtoolsResponse);
         }
 
         if (request.method === "GET" && url.pathname === "/metrics") {
