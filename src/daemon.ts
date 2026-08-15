@@ -13,6 +13,7 @@ import {
   cachedTabs,
   closeTab,
   createBrowserRuntime,
+  isBrowserKey,
   createBrowserView,
   createTab,
   currentPageInfo,
@@ -31,6 +32,7 @@ import {
   selectorPress,
   selectorType,
   sendKeyboardInput,
+  sendEditingCommands,
   setScreencastCapacityGate,
   setViewport,
   startScreencast,
@@ -48,6 +50,7 @@ import { startCdpViewGateway, type CdpViewGateway } from "./cdpGateway";
 import { configuredCaptureBackend } from "./captureBackend";
 import { reapStaleChrome } from "./staleChrome";
 import { configuredScreencastEveryNthFrame } from "./screencastCadence";
+import { configuredAckPolicy } from "./screencastFps";
 import { chromeProfileDir, daemonStateFile, ensurePrivateParentDir } from "./paths";
 import { DEFAULT_DEVICE_SCALE_FACTOR, validDeviceScaleFactor } from "./deviceScale";
 import { SerialQueue } from "./serialQueue";
@@ -66,6 +69,7 @@ import type {
   BrowserViewListResponse,
   BrowserViewSelectionResponse,
   DaemonHealth,
+  DevtoolsResponse,
   ErrorResponse,
   EvalResponse,
   ConsoleResponse,
@@ -354,6 +358,22 @@ async function main() {
         // Input never waits behind capture/status work sharing `queue`; it
         // only needs to stay ordered relative to other input on this view.
         const activeInput = <T>(callback: () => Promise<T>): Promise<T> => view.inputQueue.run(callback);
+        // Runs a stream's own teardown through the same serial queue as
+        // /graphics-stream, so a release can never interleave between a
+        // replacement stream being created and its startScreencast. The
+        // identity check leaves a newer stream alone; capture is preserved so
+        // an on-demand /screenshot in the gap stays bounded.
+        const releaseGraphicsStreamScreencast = (stream: ActiveGraphicsStream): void => {
+          void view.queue.run(async () => {
+            if (view.graphicsStream && view.graphicsStream !== stream) {
+              return;
+            }
+            view.graphicsStream = null;
+            await stopScreencast(session, false);
+          }).catch(() => {
+            // Best-effort: the session or view may already be closing.
+          });
+        };
         metrics.requests += 1;
         if (request.method === "GET" && url.pathname === "/status") {
           // Served entirely from locally cached target info (kept current by
@@ -475,6 +495,22 @@ async function main() {
           return json({ ok: true, entries: consoleEntries(session) } satisfies ConsoleResponse);
         }
 
+        // Deliberately CDP-free: the DevTools frontend URL is derivable from
+        // the debugging port and the view's target id, so this still answers
+        // when Chrome is too busy to service commands — which is exactly when
+        // someone reaches for DevTools.
+        if (request.method === "GET" && url.pathname === "/devtools") {
+          const targetId = session.targetId;
+          if (!targetId) {
+            return json({ ok: false, error: "view has no active tab" }, 409);
+          }
+          const host = `127.0.0.1:${runtime.chrome.port}`;
+          return json({
+            ok: true,
+            url: `http://${host}/devtools/inspector.html?ws=${host}/devtools/page/${encodeURIComponent(targetId)}`,
+          } satisfies DevtoolsResponse);
+        }
+
         if (request.method === "GET" && url.pathname === "/metrics") {
           return json({ ok: true, ...metrics } satisfies DaemonMetrics);
         }
@@ -521,15 +557,21 @@ async function main() {
                   session,
                   graphicsRequest,
                   metrics.graphics_stream,
+                  releaseGraphicsStreamScreencast,
                 );
               } else {
                 view.graphicsStream.update(graphicsRequest);
               }
-              const screencastRestarted = await startScreencast(
-                session,
-                graphicsRequest.capture,
-              );
-              if (needsInitialFrame && !screencastRestarted) {
+              await startScreencast(session, graphicsRequest.capture);
+              // The placement reaches Herdr only inside a frame header, so a
+              // resize that pushes no frame leaves the image in its old
+              // rectangle until Chromium happens to repaint. This used to be
+              // skipped whenever the screencast restarted, which — now that
+              // the capture tracks the raster and therefore changes on every
+              // resize — was every resize. A duplicate frame is merged by the
+              // coalescing slot in sendBase64Frame; a missing one is a
+              // visibly wrong pane.
+              if (needsInitialFrame) {
                 const initialFrame = await captureFrameData(session, graphicsRequest.capture);
                 await view.graphicsStream.sendBase64Frame(initialFrame.data);
               }
@@ -542,7 +584,12 @@ async function main() {
           });
           return json({
             ok: true,
-            active: true,
+            // The stream can die inside this handler (Herdr closing it, a
+            // failed first frame), and the release runs on this same queue
+            // right after. Report what is actually attached rather than
+            // asserting success, so the viewer's poll does not have to
+            // discover the discrepancy a second later.
+            active: view.graphicsStream !== null,
             transport: "daemon-stream",
           } satisfies GraphicsStreamResponse);
         }
@@ -646,6 +693,20 @@ async function main() {
           return json({ ok: true } satisfies KeyResponse);
         }
 
+        if (request.method === "POST" && url.pathname === "/command") {
+          const body = await request.json() as { commands?: unknown };
+          const commands = Array.isArray(body.commands)
+            ? body.commands.filter((value): value is string =>
+              typeof value === "string" && value.length > 0 && /^[A-Za-z]+$/.test(value))
+            : [];
+          if (commands.length === 0) {
+            return json({ ok: false, error: "missing valid commands" }, 400);
+          }
+          await activeInput(() => sendEditingCommands(session, commands));
+          metrics.key_events += 1;
+          return json({ ok: true } satisfies KeyResponse);
+        }
+
         if (request.method === "POST" && url.pathname === "/selector-click") {
           const body = await request.json() as { selector?: string };
           if (!body.selector) {
@@ -701,6 +762,7 @@ async function main() {
   // setup throws (e.g. the state file write), the runtime must still be
   // closed so Chrome isn't orphaned holding the profile SingletonLock.
   try {
+    const ackPolicy = configuredAckPolicy();
     const state: DaemonState = {
       instanceId,
       pid: process.pid,
@@ -709,6 +771,8 @@ async function main() {
       startedAt: new Date().toISOString(),
       captureBackend: configuredCaptureBackend(),
       screencastEveryNthFrame: configuredScreencastEveryNthFrame(),
+      passiveFps: ackPolicy.passiveFps,
+      interactiveFps: ackPolicy.interactiveFps,
       profileDir: chromeProfileDir(),
       chromePid: runtime.chrome.process.pid ?? null,
     };
@@ -754,6 +818,10 @@ class ActiveGraphicsStream {
     private readonly stream: PaneGraphicsStream,
     private readonly unsubscribe: () => void,
     private readonly metrics: Omit<DaemonMetrics, "ok">["graphics_stream"],
+    // Invoked when this stream tears itself down without a caller driving it.
+    // The owner is responsible for stopping the screencast, because only it
+    // can serialize that against a replacement stream.
+    private readonly releaseScreencast: (stream: ActiveGraphicsStream) => void,
     request: GraphicsStreamRequest,
   ) {
     this.placement = request.placement;
@@ -765,7 +833,7 @@ class ActiveGraphicsStream {
         this.metrics.errors += 1;
         this.metrics.last_error = error.message;
       }
-      this.stop();
+      this.stopAndReleaseScreencast();
     });
   }
 
@@ -773,6 +841,7 @@ class ActiveGraphicsStream {
     session: BrowserSession,
     request: GraphicsStreamRequest,
     metrics: Omit<DaemonMetrics, "ok">["graphics_stream"],
+    releaseScreencast: (stream: ActiveGraphicsStream) => void,
   ): Promise<ActiveGraphicsStream> {
     const stream = await PaneGraphicsStream.open({
       target: request.target,
@@ -791,6 +860,7 @@ class ActiveGraphicsStream {
       stream,
       unsubscribe,
       metrics,
+      releaseScreencast,
       request,
     );
     setScreencastCapacityGate(session, {
@@ -893,7 +963,7 @@ class ActiveGraphicsStream {
     } catch (error) {
       this.metrics.errors += 1;
       this.metrics.last_error = error instanceof Error ? error.message : String(error);
-      this.stop();
+      this.stopAndReleaseScreencast();
       throw error;
     }
   }
@@ -910,6 +980,28 @@ class ActiveGraphicsStream {
     this.unsubscribeClose();
     this.stream.close();
     this.metrics.active = false;
+  }
+
+  // Involuntary teardown: the pane graphics stream closed under us, or a frame
+  // write failed. The caller-driven stop paths (/graphics-stream/stop, view
+  // close, stream replacement) already sequence their own stopScreencast, and
+  // must keep doing so. Here nobody else will, so without releasing it Chrome
+  // keeps encoding full-size PNG frames, and the pacer keeps acking them, for
+  // a consumer that is gone.
+  //
+  // The release is delegated rather than awaited here on purpose. Stopping the
+  // screencast from inside this class could only ever be fire-and-forget, and
+  // an un-awaited stop can land *after* the viewer's recovery POST has already
+  // built a replacement stream and called startScreencast — leaving a live
+  // stream attached to a stopped screencast, which reports active and so is
+  // invisible to recovery. The owner runs the release on the same serial queue
+  // as /graphics-stream, which makes that ordering impossible.
+  private stopAndReleaseScreencast(): void {
+    if (this.stopped) {
+      return;
+    }
+    this.stop();
+    this.releaseScreencast(this);
   }
 }
 
@@ -977,6 +1069,7 @@ function normalizedKeyboardInput(value: Partial<BrowserKeyboardInput>): BrowserK
     return {
       kind: "key",
       key: value.key,
+      shift: value.shift === true,
     };
   }
   return null;
@@ -1067,19 +1160,6 @@ function sameGraphicsPlacement(left: PaneGraphicsPlacement, right: PaneGraphicsP
   );
 }
 
-function isBrowserKey(value: unknown): value is BrowserKey {
-  return (
-    value === "Enter" ||
-    value === "Tab" ||
-    value === "Backspace" ||
-    value === "Escape" ||
-    value === "ArrowUp" ||
-    value === "ArrowDown" ||
-    value === "ArrowLeft" ||
-    value === "ArrowRight"
-  );
-}
-
 function createMetrics(): Omit<DaemonMetrics, "ok"> {
   const graphicsStream = createGraphicsStreamMetrics();
   return {
@@ -1127,7 +1207,13 @@ function resetGraphicsStreamMetrics(metrics: Omit<DaemonMetrics, "ok">["graphics
   Object.assign(metrics, createGraphicsStreamMetrics());
 }
 
-main().catch((error) => {
-  console.error(error instanceof Error ? error.message : String(error));
-  process.exit(1);
-});
+// Guarded like viewer.ts. The daemon is spawned as the entry script
+// (daemonClient.startDaemonProcess), so this is true in production, while
+// importing the module for a test no longer launches Chrome and races the
+// running daemon for the profile SingletonLock.
+if (import.meta.main) {
+  main().catch((error) => {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exit(1);
+  });
+}

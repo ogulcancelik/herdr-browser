@@ -25,25 +25,64 @@ const state: DaemonState = {
   profileDir: chromeProfileDir(),
 };
 
-test("daemon cadence defaults to one when caller env is unset", () => {
-  const previous = process.env.HERDR_BROWSER_SCREENCAST_EVERY_NTH_FRAME;
-  delete process.env.HERDR_BROWSER_SCREENCAST_EVERY_NTH_FRAME;
+// Restores every env var daemonConfigMatches reads, so an ambient value (a
+// developer exporting the new FPS knobs, say) cannot make these assertions
+// about caller-independent defaults fail.
+function withoutDaemonConfigEnv<T>(callback: () => T): T {
+  const names = [
+    "HERDR_BROWSER_SCREENCAST_EVERY_NTH_FRAME",
+    "HERDR_BROWSER_PASSIVE_FPS",
+    "HERDR_BROWSER_INTERACTIVE_FPS",
+  ] as const;
+  const previous = names.map((name) => [name, process.env[name]] as const);
+  for (const name of names) {
+    delete process.env[name];
+  }
   try {
+    return callback();
+  } finally {
+    for (const [name, value] of previous) {
+      if (value === undefined) {
+        delete process.env[name];
+      } else {
+        process.env[name] = value;
+      }
+    }
+  }
+}
+
+test("daemon fps ceilings default to the shipped policy when caller env is unset", () => {
+  withoutDaemonConfigEnv(() => {
+    expect(daemonConfigMatches({ ...state, passiveFps: 15, interactiveFps: 30 })).toBe(true);
+    expect(daemonConfigMatches({ ...state, passiveFps: undefined, interactiveFps: undefined }))
+      .toBe(true);
+    expect(daemonConfigMatches({ ...state, passiveFps: 5, interactiveFps: 30 })).toBe(false);
+    expect(daemonConfigMatches({ ...state, passiveFps: 15, interactiveFps: 60 })).toBe(false);
+  });
+});
+
+test("daemon fps ceilings follow the caller environment", () => {
+  withoutDaemonConfigEnv(() => {
+    process.env.HERDR_BROWSER_PASSIVE_FPS = "5";
+    process.env.HERDR_BROWSER_INTERACTIVE_FPS = "12";
+    expect(daemonConfigMatches({ ...state, passiveFps: 5, interactiveFps: 12 })).toBe(true);
+    expect(daemonConfigMatches({ ...state, passiveFps: 15, interactiveFps: 30 })).toBe(false);
+  });
+});
+
+test("daemon cadence defaults to one when caller env is unset", () => {
+  withoutDaemonConfigEnv(() => {
     expect(daemonConfigMatches({ ...state, screencastEveryNthFrame: 1 })).toBe(true);
     expect(daemonConfigMatches({ ...state, screencastEveryNthFrame: 2 })).toBe(false);
     expect(daemonConfigMatches({ ...state, screencastEveryNthFrame: undefined })).toBe(true);
-  } finally {
-    if (previous === undefined) {
-      delete process.env.HERDR_BROWSER_SCREENCAST_EVERY_NTH_FRAME;
-    } else {
-      process.env.HERDR_BROWSER_SCREENCAST_EVERY_NTH_FRAME = previous;
-    }
-  }
+  });
 });
 
 test("daemon profile must match the configured per-session directory", () => {
-  expect(daemonConfigMatches({ ...state, profileDir: "/tmp/stale-profile" })).toBe(false);
-  expect(daemonConfigMatches({ ...state, profileDir: undefined })).toBe(false);
+  withoutDaemonConfigEnv(() => {
+    expect(daemonConfigMatches({ ...state, profileDir: "/tmp/stale-profile" })).toBe(false);
+    expect(daemonConfigMatches({ ...state, profileDir: undefined })).toBe(false);
+  });
 });
 
 test("automation discovery does not start a missing daemon", async () => {

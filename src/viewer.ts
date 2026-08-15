@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 
 import { StringDecoder } from "node:string_decoder";
+import { spawn } from "node:child_process";
 
 import {
   back,
@@ -9,6 +10,7 @@ import {
   closeView,
   createTab,
   createView,
+  devtoolsUrl,
   ensureView,
   forward,
   heartbeatView,
@@ -18,16 +20,16 @@ import {
   openUrl,
   reload,
   screenshotData,
+  sendEditingCommand,
   sendKey,
   setViewport,
   startGraphicsStream,
   status,
-  stopLoading,
   stopGraphicsStream,
   switchTab,
   wheelMouse,
 } from "./daemonClient";
-import { nextBrowserZoom, viewportGeometry } from "./browserZoom";
+import { DEFAULT_BROWSER_ZOOM, nextBrowserZoom, viewportGeometry } from "./browserZoom";
 import {
   configuredCaptureBackend,
   configuredCaptureScale,
@@ -55,7 +57,198 @@ import type { BrowserTabInfo, DaemonMetrics, DaemonStatus } from "./daemonProtoc
 import { loadConfig, saveBrowserZoom } from "./config";
 import { WheelDispatcher } from "./wheelDispatcher";
 
-const TOOLBAR_ROWS = 2;
+// The navigation row is always drawn; the tab strip is added only when more
+// than one tab exists. renderOnce resolves this from the same status it hands
+// to renderToolbar, so the image origin, the page rows and the mouse offset
+// always agree with the toolbar that was actually drawn.
+const NAV_ROWS = 1;
+const TAB_STRIP_ROWS = 1;
+
+export function toolbarRowsForTabs(tabCount: number): number {
+  return tabCount > 1 ? NAV_ROWS + TAB_STRIP_ROWS : NAV_ROWS;
+}
+
+// Modelled on Herdr's own rename dialog (src/ui/dialogs.rs): a centered shell
+// with a title row, an input row, and a row of hinted actions, at its width of
+// 56 and height of 7. Herdr dims the pane behind its modal; the graphics layer
+// here cannot be dimmed — Kitty images composite above text and Herdr owns the
+// placement — so the browser image is cleared for the duration instead, which
+// is the same intent through the only mechanism available.
+const URL_MODAL_WIDTH = 56;
+const URL_MODAL_HEIGHT = 7;
+
+export function renderUrlModal(options: {
+  columns: number;
+  rows: number;
+  value: string;
+  selectedAll: boolean;
+}): { lines: string[]; top: number; left: number; caretColumn: number; caretRow: number } {
+  const width = Math.max(20, Math.min(URL_MODAL_WIDTH, options.columns - 2));
+  const height = Math.min(URL_MODAL_HEIGHT, Math.max(5, options.rows));
+  const left = Math.max(1, Math.floor((options.columns - width) / 2) + 1);
+  const top = Math.max(1, Math.floor((options.rows - height) / 2) + 1);
+  const inner = width - 2;
+
+  // Every body is clamped to the shell's interior; a line that overflowed
+  // would wrap and tear the box apart on a narrow pane.
+  const row = (body: string) => {
+    const clamped = body.length > inner ? body.slice(0, inner) : body;
+    return `│${clamped}${" ".repeat(inner - clamped.length)}│`;
+  };
+  const title = " open url ";
+  const titleBar = `┌${title.slice(0, inner)}${"─".repeat(Math.max(0, inner - title.length))}┐`;
+  const blank = row("");
+
+  // One column short of the field so the caret always lands on a blank cell,
+  // matching Herdr's reasoning: a host terminal inverts the cell under its
+  // cursor and an IME composes there.
+  const fieldWidth = inner - 3;
+  const shown = options.value.length > fieldWidth
+    ? options.value.slice(options.value.length - fieldWidth)
+    : options.value;
+  const marker = options.selectedAll && shown ? "*" : " ";
+  const fieldLine = row(`${marker}${shown}`);
+
+  // Progressively shorter action hints, longest that fits wins, so a narrow
+  // pane still tells the user how to get out.
+  const actions = ["↵ open   ^c clear   esc cancel", "↵ open  esc cancel", "esc"]
+    .find((candidate) => candidate.length + 2 <= inner) ?? "";
+  const actionLine = row(`  ${actions}`);
+  const bottom = `└${"─".repeat(inner)}┘`;
+
+  const lines = [titleBar, blank, fieldLine, blank, actionLine, bottom].slice(0, height);
+  return {
+    lines,
+    top,
+    left,
+    caretRow: top + 2,
+    caretColumn: left + 1 + Math.min(shown.length + 1, fieldWidth + 1),
+  };
+}
+
+// Chords are mapped to Chrome editing commands rather than dispatched as
+// keystrokes: a synthetic Input.dispatchKeyEvent carrying Ctrl or Meta does
+// not trigger Chrome's built-in editing actions, because those live in the
+// browser command table rather than the renderer. Only the `commands`
+// parameter reaches them.
+//
+// The bindings are Ctrl-based on purpose. On macOS Ghostty consumes almost the
+// entire super+<letter> space by default (a c d e f g j k n q t v w z), and a
+// keybind is resolved before the key is ever encoded, so Cmd chords cannot
+// reach this process at all unless the user unbinds them. The ctrl+<letter>
+// space is untouched by both Ghostty and herdr, so these work out of the box.
+//
+// Deliberately absent: Ctrl+C (reserved as the pane's interrupt) and Ctrl+B
+// (herdr's own prefix key).
+const CHORD_COMMANDS: Array<{
+  codepoint: number;
+  ctrl?: boolean;
+  alt?: boolean;
+  shift?: boolean;
+  command: string;
+}> = [
+  { codepoint: 0x61, ctrl: true, command: "selectAll" },
+  { codepoint: 0x78, ctrl: true, command: "cut" },
+  { codepoint: 0x76, ctrl: true, command: "paste" },
+  { codepoint: 0x63, ctrl: true, shift: true, command: "copy" },
+  { codepoint: 0x7a, ctrl: true, command: "undo" },
+  { codepoint: 0x7a, ctrl: true, shift: true, command: "redo" },
+  { codepoint: 0x79, ctrl: true, command: "redo" },
+  { codepoint: 0x77, ctrl: true, command: "deleteWordBackward" },
+  { codepoint: 127, alt: true, command: "deleteWordBackward" },
+  { codepoint: 8, alt: true, command: "deleteWordBackward" },
+];
+
+// Zoom and select-all, on either modifier.
+//
+// Ctrl is the pair that works out of the box: Ghostty binds only ctrl+tab and
+// ctrl+shift+tab, and Herdr only ctrl+b, so ctrl+= / ctrl+- / ctrl+0 arrive
+// untouched. (ctrl+= looks taken by super+ctrl+= for equalize_splits, but that
+// bind requires both modifiers.)
+//
+// Super is accepted too, for anyone who releases those keys in their terminal.
+// It is not the default suggestion: Ghostty binds super+a, super+=, super++,
+// super+- and super+0, a keybind is resolved before the key is encoded, and a
+// terminal cannot scope a release to one pane — so honouring Cmd here costs
+// terminal select-all and font sizing in every surface.
+export function chordViewerAction(chord: {
+  codepoint: number;
+  superKey: boolean;
+  ctrl: boolean;
+  alt: boolean;
+}): "selectAll" | "zoom-in" | "zoom-out" | "zoom-reset" | null {
+  if (chord.alt || (!chord.superKey && !chord.ctrl) || (chord.superKey && chord.ctrl)) {
+    return null;
+  }
+  switch (chord.codepoint) {
+    // Ctrl+A is already an editing command; only Cmd+A routes through here.
+    case 0x61:
+      return chord.superKey ? "selectAll" : null;
+    case 0x3d:
+    case 0x2b:
+      return "zoom-in";
+    case 0x2d:
+      return "zoom-out";
+    case 0x30:
+      return "zoom-reset";
+    default:
+      return null;
+  }
+}
+
+export function editingCommandForChord(chord: {
+  codepoint: number;
+  ctrl: boolean;
+  alt: boolean;
+  shift: boolean;
+}): string | null {
+  for (const entry of CHORD_COMMANDS) {
+    if (
+      entry.codepoint === chord.codepoint &&
+      Boolean(entry.ctrl) === chord.ctrl &&
+      Boolean(entry.alt) === chord.alt &&
+      Boolean(entry.shift) === chord.shift
+    ) {
+      return entry.command;
+    }
+  }
+  return null;
+}
+
+// Ctrl+C used to be detected by scanning the raw stdin chunk for a 0x03 byte.
+// That breaks twice under the keyboard protocol: Ctrl+C now arrives as a CSI-u
+// event and never produces 0x03, and any pasted payload merely containing a
+// 0x03 byte killed the pane.
+export function isInterruptChord(key: TerminalKeyInput): boolean {
+  return key.kind === "chord" &&
+    key.codepoint === 0x63 &&
+    key.ctrl &&
+    !key.alt &&
+    !key.shift;
+}
+
+// DevTools has no terminal representation, so it opens in the desktop browser
+// against this view's page target. The pane keeps its own CDP session; the
+// frontend simply attaches as an additional client.
+async function openDevtools(): Promise<void> {
+  try {
+    const url = await devtoolsUrl();
+    const opener = process.platform === "darwin" ? "open" : "xdg-open";
+    const child = spawn(opener, [url], { stdio: "ignore", detached: true });
+    // spawn reports a missing executable asynchronously, not by throwing, so
+    // the surrounding catch cannot see it and an unhandled 'error' takes the
+    // whole viewer down with it. xdg-open is genuinely absent on minimal Linux
+    // images, which is exactly where a terminal browser gets used.
+    child.on("error", (error) => {
+      process.stderr.write(`devtools unavailable: ${opener}: ${error.message}\n`);
+    });
+    child.unref();
+  } catch (error) {
+    process.stderr.write(
+      `devtools unavailable: ${error instanceof Error ? error.message : String(error)}\n`,
+    );
+  }
+}
 const RESIZE_POLL_MS = 250;
 const RESIZE_DEBOUNCE_MS = 150;
 const MIN_RENDER_INTERVAL_MS = 50;
@@ -97,6 +290,11 @@ type RenderOptions = {
 
 type RenderContext = {
   viewId: string;
+  // True while the URL modal owns the pane, so the next render that does not
+  // draw it knows to erase it.
+  modalOpen: boolean;
+  // Rows the toolbar currently occupies; see toolbarRowsForTabs.
+  toolbarRows: number;
   graphicsTransport: GraphicsTransport;
   browserZoom: number;
   showDiagnostics: boolean;
@@ -113,7 +311,19 @@ type RenderContext = {
     active: boolean;
     stream: PaneGraphicsStream | null;
     streamDisabled: boolean;
-    directDisabled: boolean;
+    // Backoff deadline for a failed /graphics-stream POST, as an epoch
+    // timestamp; 0 means the path is available. This used to be a boolean that
+    // latched permanently, so a pane that lost its stream once kept showing a
+    // single frozen frame for the rest of its life.
+    directDisabledUntil: number;
+    directBackoffMs: number;
+    // Involuntary stream loss (Herdr closes the stream from its side) is paced
+    // separately, because a successful POST must clear the POST-failure
+    // backoff immediately, while a stream that keeps dying right after a
+    // successful POST must still be throttled — otherwise recovery becomes a
+    // permanent once-per-poll reconnect loop.
+    recoveryRetryAt: number;
+    recoveryBackoffMs: number;
     transport: "daemon-stream" | "stream" | "api" | null;
     // Last placement/capture successfully POSTed to /graphics-stream while
     // active, so unchanged rerenders (e.g. every keystroke) can skip re-POSTing.
@@ -148,12 +358,12 @@ type ToolbarAction =
   | { kind: "back" }
   | { kind: "forward" }
   | { kind: "reload" }
-  | { kind: "stop" }
   | { kind: "zoom-in" }
   | { kind: "zoom-out" }
   | { kind: "new-tab" }
   | { kind: "close-tab"; targetId: string }
   | { kind: "focus-url" }
+  | { kind: "devtools" }
   | { kind: "switch-tab"; targetId: string };
 
 type ToolbarLayout = {
@@ -165,6 +375,16 @@ type ToolbarLayout = {
   }>;
   urlRow: number;
   urlStartColumn: number;
+  // Right bound of the URL field. Clicking the toolbar used to treat every
+  // column at or past urlStartColumn as the URL, which was true when the URL
+  // was last on the row. With a trailing button cluster, the single-column
+  // gaps between those buttons fell through to focus-url — and focus-url also
+  // selects all, so missing [-] by one cell armed a URL overwrite.
+  urlEndColumn: number;
+  // How many terminal rows the toolbar occupies. The navigation row is always
+  // present; the tab strip is added only when there is more than one tab, so a
+  // single-tab pane spends one row on chrome instead of two.
+  rows: number;
 };
 
 type ViewportMetrics = {
@@ -206,6 +426,8 @@ async function main() {
   const paneGraphicsTarget = paneGraphicsTargetFromEnv();
   const renderContext: RenderContext = {
     viewId,
+    modalOpen: false,
+    toolbarRows: NAV_ROWS,
     graphicsTransport: configuredGraphicsTransport(),
     browserZoom: config.browserZoom,
     showDiagnostics: config.showDiagnostics,
@@ -219,7 +441,10 @@ async function main() {
         active: false,
         stream: null,
         streamDisabled: false,
-        directDisabled: false,
+        directDisabledUntil: 0,
+        directBackoffMs: 0,
+        recoveryRetryAt: 0,
+        recoveryBackoffMs: 0,
         transport: null,
         lastStreamParams: null,
       }
@@ -255,7 +480,17 @@ async function renderOnce(
   context: RenderContext,
 ): Promise<RenderState> {
   const size = terminalImageSize();
-  const imageRows = pageRows(size.rows, context.showDiagnostics);
+  // Status first: the toolbar's height depends on this render's tab count, and
+  // that height feeds the image origin, the graphics placement, the page rows
+  // and the mouse row offset. Deriving it from the previous status instead let
+  // those quantities disagree with the toolbar actually drawn — a pane whose
+  // tab count crossed the 1/2 boundary rendered its image against one origin
+  // while routing clicks against another.
+  const info = options.refreshStatus || !context.latestStatus
+    ? await refreshStatus(context)
+    : context.latestStatus;
+  context.toolbarRows = toolbarRowsForTabs(info.tabs.length);
+  const imageRows = pageRows(size.rows, context.showDiagnostics, context.toolbarRows);
   const imageSize = {
     columns: size.columns,
     rows: imageRows,
@@ -265,9 +500,6 @@ async function renderOnce(
     await setViewport(viewport.width, viewport.height, viewport.browserZoom, 1);
     context.appliedViewport = viewport;
   }
-  const info = options.refreshStatus || !context.latestStatus
-    ? await refreshStatus(context)
-    : context.latestStatus;
   const url = info.url || "about:blank";
   const metrics = options.refreshStatus
     ? await refreshMetrics(context)
@@ -279,8 +511,40 @@ async function renderOnce(
     tabs: info.tabs,
   });
 
-  process.stdout.write(options.clearScreen ? "\x1b[2J\x1b[H" : "\x1b[H");
+  // Closing the modal has to erase it: the normal render only homes the cursor,
+  // and the box would survive underneath the image, reappearing the moment the
+  // image is smaller than the pane or fails to draw.
+  const clearingModal = context.modalOpen && !input.focused;
+  process.stdout.write(options.clearScreen || clearingModal ? "\x1b[2J\x1b[H" : "\x1b[H");
+  context.modalOpen = input.focused;
   process.stdout.write(toolbar.text);
+
+  if (input.focused) {
+    // The image is torn down rather than drawn over: Kitty images composite
+    // above text, so a modal painted into the image area would be invisible.
+    await clearPaneGraphicsIfActive(context);
+    process.stdout.write("\x1b[2J");
+    const modal = renderUrlModal({
+      columns: size.columns,
+      rows: size.rows,
+      value: input.value,
+      selectedAll: input.selectedAll,
+    });
+    modal.lines.forEach((line, index) => {
+      process.stdout.write(`\x1b[${modal.top + index};${modal.left}H${line}`);
+    });
+    process.stdout.write(`\x1b[${modal.caretRow};${modal.caretColumn}H`);
+    return {
+      size,
+      imageRows,
+      viewport,
+      url,
+      title: info.title,
+      tabs: info.tabs,
+      toolbar: toolbar.layout,
+    };
+  }
+
   const renderedViaDirectStream = shouldWatchResize()
     ? await renderDaemonGraphicsStream(context, {
       columns: size.columns,
@@ -298,7 +562,7 @@ async function renderOnce(
       ? context.paneGraphics?.transport ?? "native"
       : "kitty-pty";
     if (!renderedViaPaneGraphics) {
-      process.stdout.write(`\x1b[${TOOLBAR_ROWS + 1};1H`);
+      process.stdout.write(`\x1b[${context.toolbarRows + 1};1H`);
       process.stdout.write(encodeKittyPng(png, {
         columns: size.columns,
         rows: imageRows,
@@ -335,12 +599,16 @@ async function renderDaemonGraphicsStream(
   if (context.graphicsTransport === "direct-kitty") {
     return false;
   }
-  if (!context.paneGraphics || context.paneGraphics.disabled || context.paneGraphics.directDisabled) {
+  if (
+    !context.paneGraphics ||
+    context.paneGraphics.disabled ||
+    directStreamInBackoff(context.paneGraphics)
+  ) {
     return false;
   }
   const placement: PaneGraphicsPlacement = {
     viewportCol: 0,
-    viewportRow: TOOLBAR_ROWS,
+    viewportRow: context.toolbarRows,
     gridCols: imageSize.columns,
     gridRows: imageSize.rows,
   };
@@ -348,7 +616,8 @@ async function renderDaemonGraphicsStream(
   // this; skip the POST when the stream is already active with the same
   // placement/capture instead of re-establishing it every time. The status
   // poll detects stream loss (metrics.graphics_stream.active === false) and
-  // resets `active`/`directDisabled`, which forces the POST below again.
+  // clears `active`/`transport`/`lastStreamParams`, which forces the POST
+  // below again, paced by `recoveryRetryAt`.
   if (
     context.paneGraphics.active &&
     context.paneGraphics.transport === "daemon-stream" &&
@@ -365,16 +634,112 @@ async function renderDaemonGraphicsStream(
     context.paneGraphics.active = true;
     context.paneGraphics.transport = "daemon-stream";
     context.paneGraphics.lastStreamParams = { placement, capture };
+    context.paneGraphics.directDisabledUntil = 0;
+    context.paneGraphics.directBackoffMs = 0;
     return true;
   } catch (error) {
-    context.paneGraphics.directDisabled = true;
+    const firstFailure = context.paneGraphics.directBackoffMs === 0;
+    const backoffMs = nextDirectStreamBackoffMs(context.paneGraphics.directBackoffMs);
+    context.paneGraphics.directBackoffMs = backoffMs;
+    context.paneGraphics.directDisabledUntil = Date.now() + backoffMs;
     context.paneGraphics.lastStreamParams = null;
-    await stopGraphicsStream().catch(() => {});
-    process.stderr.write(
-      `daemon graphics stream disabled: ${error instanceof Error ? error.message : String(error)}\n`,
-    );
+    // Not awaited: this render still owes the pane a frame through the
+    // fallback path, and the stop shares the same 10s daemon timeout that just
+    // elapsed. Awaiting it here would hold `rendering` — and so block the
+    // status poll and every input render — for a second timeout.
+    void stopGraphicsStream().catch(() => {});
+    // Only the first failure of a sequence is reported. This writes into the
+    // pane's own alternate screen, and the retry now repeats for the life of
+    // an unavailable stream rather than happening once.
+    if (firstFailure) {
+      process.stderr.write(
+        `daemon graphics stream failed, retrying: ${
+          error instanceof Error ? error.message : String(error)
+        }\n`,
+      );
+    }
     return false;
   }
+}
+
+// Deliberately short at the low end: a resize now restarts the screencast, and
+// that can fail transiently (e.g. the active tab is being swapped), so the
+// first retry should be quick enough not to be seen. The ceiling is what keeps
+// a permanently unavailable stream from costing a render per second.
+export const DIRECT_STREAM_MIN_BACKOFF_MS = 500;
+export const DIRECT_STREAM_MAX_BACKOFF_MS = 30_000;
+
+export function nextDirectStreamBackoffMs(currentMs: number): number {
+  return currentMs <= 0
+    ? DIRECT_STREAM_MIN_BACKOFF_MS
+    : Math.min(currentMs * 2, DIRECT_STREAM_MAX_BACKOFF_MS);
+}
+
+function directStreamInBackoff(
+  paneGraphics: { directDisabledUntil: number },
+  now: number = Date.now(),
+): boolean {
+  return now < paneGraphics.directDisabledUntil;
+}
+
+// The daemon reports no live graphics stream, so the pane is showing whatever
+// frame it last painted. Recovery deliberately does NOT require the pane to
+// still believe it is on "daemon-stream": as soon as renderOnce falls back,
+// transport is already "stream", "api", or null, so gating recovery on it is
+// exactly what left panes frozen on a single frame indefinitely. The retry
+// rate is bounded by the backoff deadline instead.
+export function shouldRecoverDaemonStream(
+  context: {
+    graphicsTransport: GraphicsTransport;
+    paneGraphics: DaemonStreamRecoveryState | null;
+  },
+  metrics: DaemonMetrics | null,
+  now: number = Date.now(),
+): boolean {
+  if (context.graphicsTransport === "direct-kitty") {
+    return false;
+  }
+  const paneGraphics = context.paneGraphics;
+  if (!paneGraphics || paneGraphics.disabled) {
+    return false;
+  }
+  if (!metrics || metrics.graphics_stream.active) {
+    return false;
+  }
+  // Both deadlines apply: re-establishing is pointless while the POST itself
+  // is backing off, and a stream that keeps dying must not be retried on every
+  // poll just because each POST reports success.
+  return !directStreamInBackoff(paneGraphics, now) && now >= paneGraphics.recoveryRetryAt;
+}
+
+export type DaemonStreamRecoveryState = {
+  disabled: boolean;
+  directDisabledUntil: number;
+  recoveryRetryAt: number;
+  recoveryBackoffMs: number;
+};
+
+// Called once per status poll with the daemon's own view of the stream.
+// Returns whether the caller should re-establish now, and carries the pacing
+// state forward: a stream that outlives the point at which we would have
+// retried has proven healthy, so its backoff is forgotten.
+export function noteDaemonStreamHealth(
+  paneGraphics: DaemonStreamRecoveryState,
+  streamActive: boolean,
+  recovering: boolean,
+  now: number = Date.now(),
+): void {
+  if (streamActive) {
+    if (now >= paneGraphics.recoveryRetryAt) {
+      paneGraphics.recoveryBackoffMs = 0;
+    }
+    return;
+  }
+  if (!recovering) {
+    return;
+  }
+  paneGraphics.recoveryBackoffMs = nextDirectStreamBackoffMs(paneGraphics.recoveryBackoffMs);
+  paneGraphics.recoveryRetryAt = now + paneGraphics.recoveryBackoffMs;
 }
 
 export function sameStreamParams(
@@ -427,7 +792,7 @@ async function renderPaneGraphics(
     image,
     placement: {
       viewportCol: 0,
-      viewportRow: TOOLBAR_ROWS,
+      viewportRow: context.toolbarRows,
       gridCols: imageSize.columns,
       gridRows: imageSize.rows,
     },
@@ -550,7 +915,13 @@ async function watchResize(
       clearTimeout(escapeTimer);
       escapeTimer = null;
     }
-    if (hasByte(chunk, 0x03)) {
+    // Legacy interrupt only: an exact single 0x03 byte. The previous check
+    // scanned the whole chunk, so a paste merely containing 0x03 killed the
+    // pane. Under the keyboard protocol Ctrl+C arrives as a CSI-u chord and is
+    // handled after parsing instead.
+    // Not while the URL modal owns input: there ^c clears the field, matching
+    // Herdr's own dialogs. Escape closes the modal and restores the interrupt.
+    if (!input.focused && chunk.length === 1 && chunk[0] === 0x03) {
       void cleanupAndExit(context, 130);
       return;
     }
@@ -572,7 +943,7 @@ async function watchResize(
     const parsed = parseSgrMouseInput(rawInput, {
       columns: current.size.columns,
       rows: current.imageRows,
-      rowOffset: TOOLBAR_ROWS,
+      rowOffset: current.toolbar.rows,
       viewport: current.viewport,
     });
     mouseInput = parsed.remainder;
@@ -646,6 +1017,34 @@ async function watchResize(
     } else {
       rerenderNeeded = await dispatchPointerInputs(parsed) || rerenderNeeded;
       for (const key of parsed.keys) {
+        if (isInterruptChord(key)) {
+          void cleanupAndExit(context, 130);
+          return;
+        }
+        if (key.kind === "chord") {
+          const superAction = chordViewerAction(key);
+          if (superAction === "selectAll") {
+            await sendEditingCommand("selectAll");
+            rerenderNeeded = true;
+            continue;
+          }
+          if (superAction) {
+            context.browserZoom = superAction === "zoom-reset"
+              ? DEFAULT_BROWSER_ZOOM
+              : nextBrowserZoom(context.browserZoom, superAction === "zoom-in" ? "in" : "out");
+            await saveBrowserZoom(context.browserZoom);
+            rerenderNeeded = true;
+            continue;
+          }
+          const command = editingCommandForChord(key);
+          if (command) {
+            await sendEditingCommand(command);
+            rerenderNeeded = true;
+          }
+          // An unmapped chord is dropped rather than typed. Forwarding its
+          // codepoint as text would insert a literal character.
+          continue;
+        }
         await sendKey(key);
         rerenderNeeded = true;
         if (
@@ -708,16 +1107,26 @@ async function watchResize(
     try {
       const info = await refreshStatus(context);
       const metrics = await refreshMetrics(context);
-      if (
-        context.paneGraphics?.transport === "daemon-stream" &&
-        metrics &&
-        !metrics.graphics_stream.active
-      ) {
-        context.paneGraphics.active = false;
-        context.paneGraphics.transport = null;
-        context.paneGraphics.directDisabled = false;
-        await rerender({ clearScreen: false, deletePrevious: false });
-        return;
+      if (context.paneGraphics && metrics) {
+        const recovering = shouldRecoverDaemonStream(context, metrics);
+        noteDaemonStreamHealth(
+          context.paneGraphics,
+          metrics.graphics_stream.active,
+          recovering,
+        );
+        if (recovering) {
+          context.paneGraphics.active = false;
+          context.paneGraphics.transport = null;
+          context.paneGraphics.lastStreamParams = null;
+          // The viewer's own fallback socket is deliberately left alone. It is
+          // opened once and reused (`stream ??=`), so recovery does not leak
+          // one per attempt, and closing it here would race a render suspended
+          // in sendFrame — whose rejection sets `streamDisabled`, which is
+          // never cleared. That would trade this pane's frozen-frame latch for
+          // a permanent downgrade to the slower per-frame API transport.
+          await rerender({ clearScreen: false, deletePrevious: false });
+          return;
+        }
       }
       if (info.url !== current.url || info.title !== current.title || !sameTabs(info.tabs, current.tabs)) {
         await rerender({
@@ -812,12 +1221,14 @@ async function dispatchToolbarAction(
       await forward();
     } else if (action.kind === "reload") {
       await reload();
-    } else if (action.kind === "stop") {
-      await stopLoading();
     } else if (action.kind === "new-tab") {
       await createTab();
     } else if (action.kind === "close-tab") {
       await closeTab(action.targetId);
+    } else if (action.kind === "devtools") {
+      await openDevtools();
+      // Nothing in the pane changed; the frontend opened elsewhere.
+      return false;
     } else {
       await switchTab(action.targetId);
     }
@@ -844,6 +1255,26 @@ async function handleUrlInputKey(key: TerminalKeyInput, input: UrlInputState): P
     }
     input.value += key.text;
     return { rerender: true, navigated: false };
+  }
+
+  if (key.kind === "chord") {
+    // ^c clears the field, as in Herdr's rename dialog. It cannot fall through
+    // to the pane interrupt here, or typing a URL would be able to kill the
+    // pane.
+    if (key.ctrl && !key.alt && !key.shift && key.codepoint === 0x63) {
+      input.value = "";
+      input.selectedAll = false;
+      return { rerender: true, navigated: false };
+    }
+    if (
+      editingCommandForChord(key) === "selectAll" ||
+      chordViewerAction(key) === "selectAll"
+    ) {
+      input.selectedAll = true;
+      return { rerender: true, navigated: false };
+    }
+    // Every other chord belongs to the page, which is not visible right now.
+    return { rerender: false, navigated: false };
   }
 
   if (key.key === "Backspace") {
@@ -918,7 +1349,9 @@ function toolbarActionAt(row: number, column: number, layout: ToolbarLayout): To
   if (button) {
     return button.action;
   }
-  return row === layout.urlRow && column >= layout.urlStartColumn
+  return row === layout.urlRow &&
+      column >= layout.urlStartColumn &&
+      column <= layout.urlEndColumn
     ? { kind: "focus-url" }
     : null;
 }
@@ -952,6 +1385,12 @@ function enableMouseReporting() {
   }
   mouseReportingActive = true;
   process.stdout.write("\x1b[?1000h\x1b[?1003h\x1b[?1006h");
+  // Push kitty keyboard flag 1 (disambiguate escape codes) so Ctrl and Alt
+  // chords arrive as CSI-u events instead of bare control bytes. Flag 1 only:
+  // it leaves text-producing keys, Enter, Tab and Backspace on their legacy
+  // encodings, so ordinary typing is untouched. Flag 8 (report all keys) would
+  // stop text being sent at all and break every existing input path.
+  process.stdout.write("\x1b[>1u");
 }
 
 function disableMouseReporting() {
@@ -959,6 +1398,9 @@ function disableMouseReporting() {
     return;
   }
   mouseReportingActive = false;
+  // Pop the keyboard flags before the mouse modes; leaving a terminal in
+  // kitty-keyboard mode after the pane exits is a broken terminal.
+  process.stdout.write("\x1b[<1u");
   process.stdout.write("\x1b[?1006l\x1b[?1003l\x1b[?1000l");
 }
 
@@ -1057,7 +1499,8 @@ function renderSessionEndedScreen(): void {
   ];
   process.stdout.write("\x1b[2J\x1b[H");
   lines.forEach((line, index) => {
-    process.stdout.write(`\x1b[${TOOLBAR_ROWS + 1 + index};1H${statusText(line, size.columns)}\r`);
+    // The toolbar is not drawn on this screen; NAV_ROWS is just a top margin.
+    process.stdout.write(`\x1b[${NAV_ROWS + 1 + index};1H${statusText(line, size.columns)}\r`);
   });
 }
 
@@ -1407,6 +1850,13 @@ function writeDiagnosticsLine(
   process.stdout.write(`\x1b[${size.rows};1H${statusText(value, size.columns)}\r`);
 }
 
+// A minimal navigation row — back, forward, reload, URL, zoom, DevTools — with
+// the tab strip promoted above it only when more than one tab exists, because
+// every row spent on chrome is a row of page the pane cannot show.
+//
+// Stop is the one control that did not survive the row and has no keyboard
+// equivalent yet: it remains reachable only through the daemon's /stop-loading
+// route and the CLI.
 export function renderToolbar(options: {
   columns: number;
   url: string;
@@ -1416,6 +1866,8 @@ export function renderToolbar(options: {
   text: string;
   layout: ToolbarLayout;
 } {
+  const showTabs = options.tabs.length > 1;
+  const navRow = showTabs ? 2 : 1;
   const tabParts: string[] = [];
   const controlParts: string[] = [];
   const actions: ToolbarLayout["actions"] = [];
@@ -1428,7 +1880,8 @@ export function renderToolbar(options: {
     label: string,
     action: ToolbarAction,
   ) => {
-    let column = row === 1 ? tabColumn : controlColumn;
+    const isTabRow = parts === tabParts;
+    let column = isTabRow ? tabColumn : controlColumn;
     if (column > 1) {
       parts.push(" ");
       column += 1;
@@ -1442,7 +1895,7 @@ export function renderToolbar(options: {
       endColumn: column - 1,
       action,
     });
-    if (row === 1) {
+    if (isTabRow) {
       tabColumn = column;
     } else {
       controlColumn = column;
@@ -1451,7 +1904,9 @@ export function renderToolbar(options: {
 
   const newTabWidth = 4;
   const maxTabEnd = Math.max(1, options.columns - newTabWidth);
-  const range = visibleTabRange(options.tabs, maxTabEnd);
+  const range = showTabs
+    ? visibleTabRange(options.tabs, maxTabEnd)
+    : { start: 0, end: -1 };
   if (range.start > 0) {
     tabParts.push("[..]");
     tabColumn += 4;
@@ -1471,7 +1926,7 @@ export function renderToolbar(options: {
       action: { kind: "close-tab", targetId: tab.targetId },
     });
   }
-  if (range.end < options.tabs.length - 1) {
+  if (showTabs && range.end < options.tabs.length - 1) {
     if (tabColumn > 1) {
       tabParts.push(" ");
       tabColumn += 1;
@@ -1479,27 +1934,62 @@ export function renderToolbar(options: {
     tabParts.push("[..]");
     tabColumn += 4;
   }
-  addButton(1, tabParts, "[+]", { kind: "new-tab" });
+  if (showTabs) {
+    addButton(1, tabParts, "[+]", { kind: "new-tab" });
+  }
 
-  addButton(2, controlParts, "[<]", { kind: "back" });
-  addButton(2, controlParts, "[>]", { kind: "forward" });
-  addButton(2, controlParts, "[R]", { kind: "reload" });
-  addButton(2, controlParts, "[Stop]", { kind: "stop" });
-  addButton(2, controlParts, "[-]", { kind: "zoom-out" });
-  addButton(2, controlParts, "[+]", { kind: "zoom-in" });
+  addButton(navRow, controlParts, "[<]", { kind: "back" });
+  addButton(navRow, controlParts, "[>]", { kind: "forward" });
+  addButton(navRow, controlParts, "[R]", { kind: "reload" });
 
-  controlParts.push(" ");
-  controlColumn += 1;
+  controlParts.push(" │ ");
+  controlColumn += 3;
   const urlStartColumn = controlColumn;
   const value = options.input.focused
     ? `${options.input.value}${options.input.selectedAll ? " <all>" : "_"}`
     : options.url;
+
+  // Zoom and DevTools are pinned to the right edge, like the trailing controls
+  // of a desktop browser toolbar. They are laid out last so they keep their
+  // columns however long the URL is, and the URL truncates to fit.
+  const trailing: Array<{ label: string; action: ToolbarAction }> = [
+    { label: "[-]", action: { kind: "zoom-out" } },
+    { label: "[+]", action: { kind: "zoom-in" } },
+    { label: "[DevTools]", action: { kind: "devtools" } },
+  ];
+  const trailingText = trailing.map((item) => item.label).join(" ");
+  const navPrefix = `${controlParts.join("")}`;
+  const trailingStart = Math.max(
+    navPrefix.length + 1,
+    options.columns - trailingText.length + 1,
+  );
+  const urlRoom = Math.max(0, trailingStart - urlStartColumn - 1);
+  const shownValue = value.length > urlRoom ? compactText(value, urlRoom) : value;
+  const gap = Math.max(0, trailingStart - (urlStartColumn + shownValue.length));
+  const navText = `${navPrefix}${shownValue}${" ".repeat(gap)}${trailingText}`;
+  let trailingColumn = trailingStart;
+  for (const item of trailing) {
+    actions.push({
+      row: navRow,
+      startColumn: trailingColumn,
+      endColumn: trailingColumn + item.label.length - 1,
+      action: item.action,
+    });
+    trailingColumn += item.label.length + 1;
+  }
+
+  const rows = showTabs ? 2 : 1;
+  const text = showTabs
+    ? `${statusText(tabParts.join(""), options.columns)}\r\n${statusText(navText, options.columns)}`
+    : statusText(navText, options.columns);
   return {
-    text: `${statusText(tabParts.join(""), options.columns)}\r\n${statusText(`${controlParts.join("")}${value}`, options.columns)}`,
+    text,
     layout: {
       actions,
-      urlRow: 2,
+      urlRow: navRow,
       urlStartColumn,
+      urlEndColumn: Math.max(urlStartColumn, trailingStart - 1),
+      rows,
     },
   };
 }
@@ -1541,8 +2031,12 @@ function tabRangeWidth(tabs: BrowserTabInfo[], start: number, end: number): numb
   return width;
 }
 
-export function pageRows(totalRows: number, showDiagnostics: boolean): number {
-  return Math.max(1, totalRows - TOOLBAR_ROWS - (showDiagnostics ? 1 : 0));
+export function pageRows(
+  totalRows: number,
+  showDiagnostics: boolean,
+  toolbarRows: number,
+): number {
+  return Math.max(1, totalRows - toolbarRows - (showDiagnostics ? 1 : 0));
 }
 
 function tabButtonLabel(tab: BrowserTabInfo, index: number): string {

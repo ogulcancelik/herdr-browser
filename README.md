@@ -110,10 +110,14 @@ herdr plugin pane open \
 ```
 
 Use `--placement tab`, `--placement zoomed`, or `--placement overlay` for the
-other supported layouts. The first toolbar row provides tab selection, close,
-and new-tab controls. The second provides back, forward, reload, stop, zoom,
-and URL entry. Page clicks, scrolling, hover, and keyboard input are forwarded
-to Chromium.
+other supported layouts. The navigation row provides back, forward, reload, URL
+entry, zoom, and DevTools. A tab strip appears above it only when the view has
+more than one tab, so a single-tab pane spends one row on chrome instead of
+two. Page clicks, scrolling, hover, and keyboard input are forwarded to
+Chromium.
+
+`[DevTools]` opens Chrome's own DevTools frontend in your desktop browser,
+attached to the tab the pane is showing. The pane stays live while it is open.
 
 Pass an initial URL when another plugin opens the pane:
 
@@ -162,6 +166,8 @@ Example configuration:
   "captureBackend": "screenshot",
   "screencastEveryNthFrame": 1,
   "screencastPollMs": 250,
+  "passiveFps": 15,
+  "interactiveFps": 30,
   "profileRoot": "/absolute/path/to/herdr-browser-profiles"
 }
 ```
@@ -170,6 +176,14 @@ Example configuration:
 to `1`. The browser toolbar's `[-]` and `[+]` controls change the current pane
 in ten-percent steps and persist the new default to this file. Pane resizing
 does not change browser zoom.
+
+**On a HiDPI display, set this to your display scale.** The pane's raster is
+measured in device pixels, and the CSS viewport handed to the page is that
+raster divided by `browserZoom`. At the default of `1`, a 2x display gives the
+page a viewport twice as large as the pane really is, so it lays itself out for
+a very large monitor and every element renders at roughly half size. Setting
+`2` restores normal sizing at full sharpness — the device pixels are unchanged,
+the page is simply no longer asked to fill a screen that is not there.
 
 `showDiagnostics` reserves a bottom status row with stream and viewport metrics.
 It defaults to `false` and is intended for performance debugging.
@@ -189,6 +203,14 @@ the live pane stream uses screencast regardless. `screencastEveryNthFrame`
 accepts `1` or `2` and halves the producer rate at `2`. `screencastPollMs`
 accepts `50` through `5000` and defaults to `250`.
 
+`passiveFps` and `interactiveFps` set the ack-pacing ceilings described under
+[Rendering](#rendering). Both accept whole rates from `1` through `120` and
+default to `15` and `30`. Lowering `passiveFps` is the cheapest way to cut the
+cost of a pane you want visible but do not need smooth; `interactiveFps` is
+raised to `passiveFps` when configured below it. Because the pacer is built
+when the daemon starts its browser session, a changed ceiling applies to the
+next daemon: close every browser pane before reopening one.
+
 Chrome profiles persist by default under the plugin state directory and are
 isolated by Herdr session. `profileRoot` optionally changes the parent
 directory; the sanitized Herdr session name is still appended to prevent
@@ -199,6 +221,81 @@ profile currently used by another Chrome process.
 is the recommended transient, popup-like browser surface. True Herdr `popup`
 placement is not supported because popups do not have the pane identity needed
 by the graphics stream.
+
+## The URL Modal
+
+Clicking the URL in the navigation row opens a centered dialog rather than
+editing in place, following Herdr's own rename dialog: a titled shell with an
+input row and hinted actions — `↵ open`, `^c clear`, `esc cancel`. The current
+URL starts selected, so typing replaces it.
+
+The browser image is torn down while the modal is open. Herdr dims the pane
+behind its dialogs; a Kitty image composites *above* terminal text and Herdr
+owns the placement, so the image cannot be dimmed or drawn over — clearing it
+is the same intent through the only mechanism the protocol allows. The stream
+is re-established when the modal closes.
+
+While the modal owns input, `^c` clears the field instead of closing the pane.
+`esc` restores the normal interrupt.
+
+## Keyboard Shortcuts
+
+Editing shortcuts work inside the page:
+
+| Chord | Action |
+|---|---|
+| `Ctrl+A` | select all |
+| `Ctrl+X` | cut |
+| `Ctrl+V` | paste |
+| `Ctrl+Shift+C` | copy |
+| `Ctrl+Z` / `Ctrl+Shift+Z` | undo / redo |
+| `Ctrl+W`, `Alt+Backspace` | delete word backwards |
+
+They are Ctrl-based rather than Command-based on purpose. A terminal resolves
+its own keybinds before encoding a key, and on macOS Ghostty binds most of the
+`super+<letter>` space by default — `super+a` is `select_all` — so a Command
+chord is consumed before this plugin can ever see it. The `ctrl+<letter>` space
+is untouched by both Ghostty and Herdr, so these bindings need no
+configuration.
+
+### Zoom
+
+| Chord | Action |
+|---|---|
+| `Ctrl+=` / `Ctrl++` | zoom in |
+| `Ctrl+-` | zoom out |
+| `Ctrl+0` | reset zoom |
+
+Zoom is on Ctrl rather than Command so that the terminal keeps its own
+`Cmd+`/`Cmd-` font sizing. `Ctrl+A` likewise selects all — the focused field,
+or the whole page when nothing is focused, exactly as a desktop browser does.
+
+The Command equivalents (`Cmd+A`, `Cmd+=`, `Cmd++`, `Cmd+-`, `Cmd+0`) are
+handled too, but they never arrive unless the terminal releases them, and a
+terminal cannot release a key for one pane only — Ghostty resolves a keybind
+before the key is encoded and has no concept of which Herdr pane is focused.
+Releasing them costs Ghostty's select-all and font sizing in *every* surface:
+
+```
+keybind = super+a=unbind
+keybind = super+equal=unbind
+keybind = super+plus=unbind
+keybind = super+minus=unbind
+keybind = super+zero=unbind
+```
+
+Prefer the Ctrl chords unless you specifically want that trade.
+
+Leave `super+c` and `super+v` bound: they are the terminal's own bridge to the
+system clipboard, which a headless browser cannot reach on its own.
+
+`Ctrl+C` closes the pane and `Ctrl+B` is Herdr's prefix, so neither is
+available as a page shortcut — copy is `Ctrl+Shift+C`.
+
+Chords reach the pane through the Kitty keyboard protocol, which the browser
+pane enables for itself (progressive-enhancement flag 1, "disambiguate escape
+codes"). Ordinary typing, Enter, Tab and Backspace keep their legacy
+encodings.
 
 ## Keybindings
 
@@ -251,8 +348,24 @@ Frames come from CDP screencast and reach the terminal through Herdr's pane
 graphics stream. Capture is paint-driven and paced by delaying
 `Page.screencastFrameAck`, which applies backpressure before Chromium encodes
 another frame instead of discarding frames after the cost is already paid. The
-passive ceiling is 15 FPS; direct input raises it to 30 FPS for 750 ms and then
-returns to the passive rate. A settled page emits close to nothing.
+passive ceiling is `passiveFps` (15 by default); direct input raises it to
+`interactiveFps` (30) for 750 ms and then returns to the passive rate. A
+settled page emits close to nothing.
+
+The screencast is bounded to the raster the pane displays. At the default
+`captureScale` the surface already matches that raster, so the bound is
+normally a no-op and exists to keep a mismatch from silently costing encode
+work; `captureScale` shrinks it below the raster, which is where the saving
+comes from. On-demand captures are bounded only under `captureBackend`
+`screencast`, which reuses the newest streamed frame; the `screenshot` backend
+always captures the full surface.
+
+If the pane graphics stream is lost — Herdr can close it from its side — the
+viewer re-establishes it, and releases the screencast in the meantime so
+Chromium is not encoding frames for a consumer that is gone. Repeated loss
+backs off from 500 ms to 30 s, so a stream that cannot stay up degrades to an
+occasional repaint rather than a reconnect every second. Set `showDiagnostics`
+to watch this: `sent=` stops advancing while a pane is not streaming.
 
 ## Local Smoke Test
 
@@ -275,8 +388,8 @@ bun run typecheck
 
 ## Current Limits
 
-Windows, true popup placement, downloads, right-click menus, DevTools, and IME
-are not supported. There is no page text selection, clipboard copy, or
+Windows, true popup placement, downloads, right-click menus, and IME are not
+supported. DevTools opens in the desktop browser rather than in the pane. There is no page text selection, clipboard copy, or
 find-in-page yet. Rendering requires Herdr's experimental Kitty graphics setting
 and is tuned for local sessions; the per-frame bandwidth is too high for remote
 SSH use.

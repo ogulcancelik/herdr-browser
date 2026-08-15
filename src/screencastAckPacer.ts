@@ -7,7 +7,7 @@ type Clock = {
   clearTimer: (timer: Timer) => void;
 };
 
-type ScreencastAckPolicy = {
+export type ScreencastAckPolicy = {
   passiveFps: number;
   interactiveFps: number;
   interactionBoostMs: number;
@@ -21,7 +21,7 @@ export type ScreencastCapacityGate = {
   onDrain: (listener: () => void) => () => void;
 };
 
-const DEFAULT_POLICY: ScreencastAckPolicy = {
+export const DEFAULT_ACK_POLICY: ScreencastAckPolicy = {
   passiveFps: 15,
   interactiveFps: 30,
   interactionBoostMs: 750,
@@ -42,7 +42,7 @@ export class ScreencastAckPacer {
   private unsubscribeDrain: (() => void) | null = null;
 
   constructor(
-    private readonly policy: ScreencastAckPolicy = DEFAULT_POLICY,
+    private readonly policy: ScreencastAckPolicy = DEFAULT_ACK_POLICY,
     private readonly clock: Clock = SYSTEM_CLOCK,
   ) {}
 

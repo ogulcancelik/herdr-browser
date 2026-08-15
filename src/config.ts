@@ -18,6 +18,11 @@ import {
   DEFAULT_SCREENCAST_EVERY_NTH_FRAME,
   validScreencastEveryNthFrame,
 } from "./screencastCadence";
+import {
+  DEFAULT_INTERACTIVE_FPS,
+  DEFAULT_PASSIVE_FPS,
+  validScreencastFps,
+} from "./screencastFps";
 import { SerialQueue } from "./serialQueue";
 
 export type BrowserPluginConfig = {
@@ -30,6 +35,8 @@ export type BrowserPluginConfig = {
   captureScale: number;
   screencastEveryNthFrame: 1 | 2;
   screencastPollMs: number;
+  passiveFps: number;
+  interactiveFps: number;
   profileRoot: string | null;
 };
 
@@ -43,6 +50,8 @@ const DEFAULT_CONFIG: BrowserPluginConfig = {
   captureScale: DEFAULT_CAPTURE_SCALE,
   screencastEveryNthFrame: DEFAULT_SCREENCAST_EVERY_NTH_FRAME,
   screencastPollMs: DEFAULT_SCREENCAST_POLL_MS,
+  passiveFps: DEFAULT_PASSIVE_FPS,
+  interactiveFps: DEFAULT_INTERACTIVE_FPS,
   profileRoot: null,
 };
 const configWriteQueue = new SerialQueue();
@@ -84,6 +93,12 @@ export function normalizeConfig(raw: unknown): BrowserPluginConfig {
     screencastPollMs: validScreencastPollMs(source.screencastPollMs)
       ? source.screencastPollMs
       : DEFAULT_CONFIG.screencastPollMs,
+    passiveFps: validScreencastFps(source.passiveFps)
+      ? source.passiveFps
+      : DEFAULT_CONFIG.passiveFps,
+    interactiveFps: validScreencastFps(source.interactiveFps)
+      ? source.interactiveFps
+      : DEFAULT_CONFIG.interactiveFps,
     profileRoot: typeof source.profileRoot === "string" && source.profileRoot.trim().length > 0
       ? source.profileRoot.trim()
       : DEFAULT_CONFIG.profileRoot,
@@ -98,6 +113,8 @@ export function applyBrowserConfigEnv(
   env.HERDR_BROWSER_CAPTURE_SCALE = String(config.captureScale);
   env.HERDR_BROWSER_SCREENCAST_EVERY_NTH_FRAME = String(config.screencastEveryNthFrame);
   env.HERDR_BROWSER_SCREENCAST_POLL_MS = String(config.screencastPollMs);
+  env.HERDR_BROWSER_PASSIVE_FPS = String(config.passiveFps);
+  env.HERDR_BROWSER_INTERACTIVE_FPS = String(config.interactiveFps);
   if (config.profileRoot) {
     env.HERDR_BROWSER_PROFILE_ROOT = config.profileRoot;
   } else {

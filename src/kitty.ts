@@ -16,7 +16,10 @@ export function encodeKittyPng(
   const chunks = chunkString(pngBase64, KITTY_CHUNK_BYTES);
   let output = options.deletePrevious === false
     ? ""
-    : `\x1b_Ga=d,i=${imageId},q=2\x1b\\`;
+    // d=i, not the protocol default. Kitty defaults `d` to `a`, which deletes
+    // every placement on screen and ignores `i=` entirely — harmless only
+    // because this path owns a single image and repaints immediately.
+    : `\x1b_Ga=d,d=i,i=${imageId},q=2\x1b\\`;
 
   for (let index = 0; index < chunks.length; index += 1) {
     const more = index < chunks.length - 1 ? 1 : 0;

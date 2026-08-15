@@ -9,7 +9,7 @@ test("encodeKittyPng emits delete and transmit escapes", () => {
     rows: 24,
   });
 
-  expect(output).toContain("\x1b_Ga=d,i=7,q=2\x1b\\");
+  expect(output).toContain("\x1b_Ga=d,d=i,i=7,q=2\x1b\\");
   expect(output).toContain("\x1b_Ga=T,f=100,t=d,i=7,m=0,q=2,c=80,r=24;abcd\x1b\\");
 });
 

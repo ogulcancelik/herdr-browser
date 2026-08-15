@@ -14,3 +14,13 @@ test("browser pane receives configured screencast cadence", () => {
   expect(args).toContain("HERDR_BROWSER_PROFILE_ROOT=/tmp/herdr-browser-profiles");
   expect(args).toContain("HERDR_BROWSER_VIEW_ID=view-1");
 });
+
+test("browser pane receives configured frame-rate ceilings", () => {
+  const args = browserPaneArgs(normalizeConfig({
+    passiveFps: 8,
+    interactiveFps: 24,
+  }));
+
+  expect(args).toContain("HERDR_BROWSER_PASSIVE_FPS=8");
+  expect(args).toContain("HERDR_BROWSER_INTERACTIVE_FPS=24");
+});

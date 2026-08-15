@@ -39,6 +39,15 @@ export async function launchChrome(): Promise<ChromeInstance> {
     "--headless=new",
     "--remote-debugging-address=127.0.0.1",
     `--remote-debugging-port=${port}`,
+    // The bundled DevTools frontend is served from this same port, and a page
+    // always sends Origin on a WebSocket handshake. Since Chrome 111 the CDP
+    // endpoint rejects any upgrade whose Origin is not allow-listed, so
+    // without this the frontend loads and then sits permanently disconnected.
+    // Scoped to the exact loopback origin rather than "*": this port is
+    // unauthenticated, complete CDP control over a Chrome holding the herdr
+    // profile's cookies, and "*" would let any page the browser visits open
+    // that socket from JavaScript after finding the port.
+    `--remote-allow-origins=http://127.0.0.1:${port}`,
     `--user-data-dir=${profileDir}`,
     "--no-first-run",
     "--no-default-browser-check",

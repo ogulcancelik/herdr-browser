@@ -9,6 +9,7 @@ import {
 } from "./captureBackend";
 import { configuredScreencastEveryNthFrame } from "./screencastCadence";
 import { ScreencastAckPacer, type ScreencastCapacityGate } from "./screencastAckPacer";
+import { configuredAckPolicy } from "./screencastFps";
 
 type CreateTargetResult = {
   targetId: string;
@@ -172,9 +173,22 @@ const KEY_DEFINITIONS = {
   ArrowDown: { code: "ArrowDown", windowsVirtualKeyCode: 40 },
   ArrowLeft: { code: "ArrowLeft", windowsVirtualKeyCode: 37 },
   ArrowRight: { code: "ArrowRight", windowsVirtualKeyCode: 39 },
+  Home: { code: "Home", windowsVirtualKeyCode: 36 },
+  End: { code: "End", windowsVirtualKeyCode: 35 },
+  Delete: { code: "Delete", windowsVirtualKeyCode: 46 },
+  PageUp: { code: "PageUp", windowsVirtualKeyCode: 33 },
+  PageDown: { code: "PageDown", windowsVirtualKeyCode: 34 },
 } as const;
 
 export type BrowserKey = keyof typeof KEY_DEFINITIONS;
+
+// Derived rather than hand-listed: the daemon's payload guard used to repeat
+// these names, so adding a key silently failed validation at the boundary.
+export const BROWSER_KEYS = Object.keys(KEY_DEFINITIONS) as BrowserKey[];
+
+export function isBrowserKey(value: unknown): value is BrowserKey {
+  return typeof value === "string" && Object.hasOwn(KEY_DEFINITIONS, value);
+}
 
 export type BrowserKeyboardInput =
   | {
@@ -184,6 +198,9 @@ export type BrowserKeyboardInput =
   | {
     kind: "key";
     key: BrowserKey;
+    // CDP needs the modifier bit to distinguish Shift+Tab from Tab; without it
+    // a terminal's "\x1b[Z" reaches the page as a plain forward Tab.
+    shift?: boolean;
   };
 
 export type BrowserNavigationResult = {
@@ -815,8 +832,11 @@ export async function startScreencast(
   return await ensureScreencast(session, capture);
 }
 
-export async function stopScreencast(session: BrowserSession): Promise<void> {
-  await stopActiveScreencast(session, true);
+export async function stopScreencast(
+  session: BrowserSession,
+  clearCapture = true,
+): Promise<void> {
+  await stopActiveScreencast(session, clearCapture);
 }
 
 export function onScreencastFrame(
@@ -950,13 +970,34 @@ export async function sendKeyboardInput(
   }
 
   const definition = keyDefinition(input.key);
+  const modifiers = input.shift ? 8 : 0;
   await session.cdp.send("Input.dispatchKeyEvent", {
     type: "keyDown",
+    modifiers,
     ...definition,
   }, session.sessionId, 1_000);
   await session.cdp.send("Input.dispatchKeyEvent", {
     type: "keyUp",
+    modifiers,
     ...definition,
+  }, session.sessionId, 1_000);
+  invalidateScreencast(session);
+}
+
+// Chrome's built-in editing actions (select-all, cut, undo, word-delete) live
+// in the browser command table, not the renderer, so a synthetic key event
+// carrying Ctrl or Meta does not reach them however faithfully it is built.
+// The `commands` parameter is the only vehicle that does. It runs on
+// rawKeyDown/keyDown/char but not keyUp, and an unknown name is a silent
+// no-op, so the payload is deliberately minimal.
+export async function sendEditingCommands(
+  session: BrowserSession,
+  commands: string[],
+): Promise<void> {
+  boostScreencast(session);
+  await session.cdp.send("Input.dispatchKeyEvent", {
+    type: "rawKeyDown",
+    commands,
   }, session.sessionId, 1_000);
   invalidateScreencast(session);
 }
@@ -1213,7 +1254,7 @@ function createScreencastState(): ScreencastState {
     invalidatedFrameCount: 0,
     waiters: [],
     listeners: new Set(),
-    ackPacer: new ScreencastAckPacer(),
+    ackPacer: new ScreencastAckPacer(configuredAckPolicy()),
   };
 }
 
