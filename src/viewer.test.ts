@@ -153,8 +153,8 @@ test("browser toolbar keeps an overflowing active tab actionable", () => {
 });
 
 test("page rows reserve only browser chrome and enabled diagnostics", () => {
-  expect(pageRows(24, false)).toBe(23);
-  expect(pageRows(24, true)).toBe(22);
+  expect(pageRows(24, false, 1)).toBe(23);
+  expect(pageRows(24, true, 1)).toBe(22);
   expect(pageRows(24, false, 2)).toBe(22);
   expect(pageRows(24, true, 2)).toBe(21);
 });

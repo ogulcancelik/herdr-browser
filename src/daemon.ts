@@ -505,7 +505,7 @@ async function main() {
           const host = `127.0.0.1:${runtime.chrome.port}`;
           return json({
             ok: true,
-            url: `http://${host}/devtools/inspector.html?ws=${host}/devtools/page/${targetId}`,
+            url: `http://${host}/devtools/inspector.html?ws=${host}/devtools/page/${encodeURIComponent(targetId)}`,
           } satisfies DevtoolsResponse);
         }
 

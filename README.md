@@ -110,10 +110,14 @@ herdr plugin pane open \
 ```
 
 Use `--placement tab`, `--placement zoomed`, or `--placement overlay` for the
-other supported layouts. The first toolbar row provides tab selection, close,
-and new-tab controls. The second provides back, forward, reload, stop, zoom,
-and URL entry. Page clicks, scrolling, hover, and keyboard input are forwarded
-to Chromium.
+other supported layouts. The navigation row provides back, forward, reload, URL
+entry, zoom, and DevTools. A tab strip appears above it only when the view has
+more than one tab, so a single-tab pane spends one row on chrome instead of
+two. Page clicks, scrolling, hover, and keyboard input are forwarded to
+Chromium.
+
+`[DevTools]` opens Chrome's own DevTools frontend in your desktop browser,
+attached to the tab the pane is showing. The pane stays live while it is open.
 
 Pass an initial URL when another plugin opens the pane:
 
@@ -172,6 +176,14 @@ Example configuration:
 to `1`. The browser toolbar's `[-]` and `[+]` controls change the current pane
 in ten-percent steps and persist the new default to this file. Pane resizing
 does not change browser zoom.
+
+**On a HiDPI display, set this to your display scale.** The pane's raster is
+measured in device pixels, and the CSS viewport handed to the page is that
+raster divided by `browserZoom`. At the default of `1`, a 2x display gives the
+page a viewport twice as large as the pane really is, so it lays itself out for
+a very large monitor and every element renders at roughly half size. Setting
+`2` restores normal sizing at full sharpness — the device pixels are unchanged,
+the page is simply no longer asked to fill a screen that is not there.
 
 `showDiagnostics` reserves a bottom status row with stream and viewport metrics.
 It defaults to `false` and is intended for performance debugging.
@@ -301,8 +313,8 @@ bun run typecheck
 
 ## Current Limits
 
-Windows, true popup placement, downloads, right-click menus, DevTools, and IME
-are not supported. There is no page text selection, clipboard copy, or
+Windows, true popup placement, downloads, right-click menus, and IME are not
+supported. DevTools opens in the desktop browser rather than in the pane. There is no page text selection, clipboard copy, or
 find-in-page yet. Rendering requires Herdr's experimental Kitty graphics setting
 and is tuned for local sessions; the per-frame bandwidth is too high for remote
 SSH use.

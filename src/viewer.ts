@@ -24,7 +24,6 @@ import {
   setViewport,
   startGraphicsStream,
   status,
-  stopLoading,
   stopGraphicsStream,
   switchTab,
   wheelMouse,
@@ -58,9 +57,9 @@ import { loadConfig, saveBrowserZoom } from "./config";
 import { WheelDispatcher } from "./wheelDispatcher";
 
 // The navigation row is always drawn; the tab strip is added only when more
-// than one tab exists. Derived from the last known tab list so the page
-// geometry can be computed before this render's status arrives — a tab-count
-// change costs one frame of lag and corrects itself on the next render.
+// than one tab exists. renderOnce resolves this from the same status it hands
+// to renderToolbar, so the image origin, the page rows and the mouse offset
+// always agree with the toolbar that was actually drawn.
 const NAV_ROWS = 1;
 const TAB_STRIP_ROWS = 1;
 
@@ -76,6 +75,13 @@ async function openDevtools(): Promise<void> {
     const url = await devtoolsUrl();
     const opener = process.platform === "darwin" ? "open" : "xdg-open";
     const child = spawn(opener, [url], { stdio: "ignore", detached: true });
+    // spawn reports a missing executable asynchronously, not by throwing, so
+    // the surrounding catch cannot see it and an unhandled 'error' takes the
+    // whole viewer down with it. xdg-open is genuinely absent on minimal Linux
+    // images, which is exactly where a terminal browser gets used.
+    child.on("error", (error) => {
+      process.stderr.write(`devtools unavailable: ${opener}: ${error.message}\n`);
+    });
     child.unref();
   } catch (error) {
     process.stderr.write(
@@ -189,7 +195,6 @@ type ToolbarAction =
   | { kind: "back" }
   | { kind: "forward" }
   | { kind: "reload" }
-  | { kind: "stop" }
   | { kind: "zoom-in" }
   | { kind: "zoom-out" }
   | { kind: "new-tab" }
@@ -207,6 +212,12 @@ type ToolbarLayout = {
   }>;
   urlRow: number;
   urlStartColumn: number;
+  // Right bound of the URL field. Clicking the toolbar used to treat every
+  // column at or past urlStartColumn as the URL, which was true when the URL
+  // was last on the row. With a trailing button cluster, the single-column
+  // gaps between those buttons fell through to focus-url — and focus-url also
+  // selects all, so missing [-] by one cell armed a URL overwrite.
+  urlEndColumn: number;
   // How many terminal rows the toolbar occupies. The navigation row is always
   // present; the tab strip is added only when there is more than one tab, so a
   // single-tab pane spends one row on chrome instead of two.
@@ -305,7 +316,16 @@ async function renderOnce(
   context: RenderContext,
 ): Promise<RenderState> {
   const size = terminalImageSize();
-  context.toolbarRows = toolbarRowsForTabs(context.latestStatus?.tabs?.length ?? 0);
+  // Status first: the toolbar's height depends on this render's tab count, and
+  // that height feeds the image origin, the graphics placement, the page rows
+  // and the mouse row offset. Deriving it from the previous status instead let
+  // those quantities disagree with the toolbar actually drawn — a pane whose
+  // tab count crossed the 1/2 boundary rendered its image against one origin
+  // while routing clicks against another.
+  const info = options.refreshStatus || !context.latestStatus
+    ? await refreshStatus(context)
+    : context.latestStatus;
+  context.toolbarRows = toolbarRowsForTabs(info.tabs.length);
   const imageRows = pageRows(size.rows, context.showDiagnostics, context.toolbarRows);
   const imageSize = {
     columns: size.columns,
@@ -316,9 +336,6 @@ async function renderOnce(
     await setViewport(viewport.width, viewport.height, viewport.browserZoom, 1);
     context.appliedViewport = viewport;
   }
-  const info = options.refreshStatus || !context.latestStatus
-    ? await refreshStatus(context)
-    : context.latestStatus;
   const url = info.url || "about:blank";
   const metrics = options.refreshStatus
     ? await refreshMetrics(context)
@@ -974,8 +991,6 @@ async function dispatchToolbarAction(
       await forward();
     } else if (action.kind === "reload") {
       await reload();
-    } else if (action.kind === "stop") {
-      await stopLoading();
     } else if (action.kind === "new-tab") {
       await createTab();
     } else if (action.kind === "close-tab") {
@@ -1084,7 +1099,9 @@ function toolbarActionAt(row: number, column: number, layout: ToolbarLayout): To
   if (button) {
     return button.action;
   }
-  return row === layout.urlRow && column >= layout.urlStartColumn
+  return row === layout.urlRow &&
+      column >= layout.urlStartColumn &&
+      column <= layout.urlEndColumn
     ? { kind: "focus-url" }
     : null;
 }
@@ -1710,6 +1727,7 @@ export function renderToolbar(options: {
       actions,
       urlRow: navRow,
       urlStartColumn,
+      urlEndColumn: Math.max(urlStartColumn, trailingStart - 1),
       rows,
     },
   };
@@ -1755,7 +1773,7 @@ function tabRangeWidth(tabs: BrowserTabInfo[], start: number, end: number): numb
 export function pageRows(
   totalRows: number,
   showDiagnostics: boolean,
-  toolbarRows: number = NAV_ROWS,
+  toolbarRows: number,
 ): number {
   return Math.max(1, totalRows - toolbarRows - (showDiagnostics ? 1 : 0));
 }
