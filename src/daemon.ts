@@ -13,6 +13,7 @@ import {
   cachedTabs,
   closeTab,
   createBrowserRuntime,
+  isBrowserKey,
   createBrowserView,
   createTab,
   currentPageInfo,
@@ -1053,6 +1054,7 @@ function normalizedKeyboardInput(value: Partial<BrowserKeyboardInput>): BrowserK
     return {
       kind: "key",
       key: value.key,
+      shift: value.shift === true,
     };
   }
   return null;
@@ -1140,19 +1142,6 @@ function sameGraphicsPlacement(left: PaneGraphicsPlacement, right: PaneGraphicsP
     left.viewportRow === right.viewportRow &&
     left.gridCols === right.gridCols &&
     left.gridRows === right.gridRows
-  );
-}
-
-function isBrowserKey(value: unknown): value is BrowserKey {
-  return (
-    value === "Enter" ||
-    value === "Tab" ||
-    value === "Backspace" ||
-    value === "Escape" ||
-    value === "ArrowUp" ||
-    value === "ArrowDown" ||
-    value === "ArrowLeft" ||
-    value === "ArrowRight"
   );
 }
 

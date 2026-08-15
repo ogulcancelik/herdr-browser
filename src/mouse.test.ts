@@ -220,3 +220,52 @@ test("parseSgrMouseInput exposes decoded mouse cell events", () => {
     },
   ]);
 });
+
+const parse = (input: string) =>
+  parseSgrMouseInput(input, { columns: 100, rows: 40, viewport: { width: 1000, height: 800 } }).keys;
+
+// Regression: keyInputAt matched bare "\x1b" as Escape before trying longer
+// sequences, so any unlisted escape decomposed into Escape plus its own tail
+// as printable text. Pressing End typed "[F" into the focused field.
+test("named escape sequences become keys, not typed text", () => {
+  expect(parse("\x1b[F")).toEqual([{ kind: "key", key: "End" }]);
+  expect(parse("\x1b[H")).toEqual([{ kind: "key", key: "Home" }]);
+  expect(parse("\x1b[3~")).toEqual([{ kind: "key", key: "Delete" }]);
+  expect(parse("\x1b[5~")).toEqual([{ kind: "key", key: "PageUp" }]);
+  expect(parse("\x1b[6~")).toEqual([{ kind: "key", key: "PageDown" }]);
+  expect(parse("\x1b[Z")).toEqual([{ kind: "key", key: "Tab", shift: true }]);
+  expect(parse("\x1bOF")).toEqual([{ kind: "key", key: "End" }]);
+  expect(parse("\x1bOA")).toEqual([{ kind: "key", key: "ArrowUp" }]);
+});
+
+test("an unrecognized escape sequence is swallowed, never typed", () => {
+  expect(parse("\x1b[200~")).toEqual([]);
+  expect(parse("\x1b[1;5C")).toEqual([]);
+  expect(parse("\x1b[?25h")).toEqual([]);
+});
+
+test("a bare Escape is still Escape", () => {
+  expect(parse("\x1b")).toEqual([]);           // held as an incomplete prefix
+  expect(parse("\x1ba")).toEqual([{ kind: "key", key: "Escape" }, { kind: "text", text: "a" }]);
+});
+
+test("printable text around escape sequences survives intact", () => {
+  expect(parse("ab\x1b[Fcd")).toEqual([
+    { kind: "text", text: "ab" },
+    { kind: "key", key: "End" },
+    { kind: "text", text: "cd" },
+  ]);
+});
+
+// A sequence split across two stdin reads must be held, not decoded.
+test("a partial escape sequence is held as a remainder", () => {
+  for (const partial of ["\x1b", "\x1b[", "\x1b[3", "\x1bO", "\x1b[1;"]) {
+    const result = parseSgrMouseInput(partial, {
+      columns: 100,
+      rows: 40,
+      viewport: { width: 1000, height: 800 },
+    });
+    expect(result.keys).toEqual([]);
+    expect(result.remainder).toBe(partial);
+  }
+});

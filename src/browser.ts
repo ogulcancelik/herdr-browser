@@ -173,9 +173,22 @@ const KEY_DEFINITIONS = {
   ArrowDown: { code: "ArrowDown", windowsVirtualKeyCode: 40 },
   ArrowLeft: { code: "ArrowLeft", windowsVirtualKeyCode: 37 },
   ArrowRight: { code: "ArrowRight", windowsVirtualKeyCode: 39 },
+  Home: { code: "Home", windowsVirtualKeyCode: 36 },
+  End: { code: "End", windowsVirtualKeyCode: 35 },
+  Delete: { code: "Delete", windowsVirtualKeyCode: 46 },
+  PageUp: { code: "PageUp", windowsVirtualKeyCode: 33 },
+  PageDown: { code: "PageDown", windowsVirtualKeyCode: 34 },
 } as const;
 
 export type BrowserKey = keyof typeof KEY_DEFINITIONS;
+
+// Derived rather than hand-listed: the daemon's payload guard used to repeat
+// these names, so adding a key silently failed validation at the boundary.
+export const BROWSER_KEYS = Object.keys(KEY_DEFINITIONS) as BrowserKey[];
+
+export function isBrowserKey(value: unknown): value is BrowserKey {
+  return typeof value === "string" && Object.hasOwn(KEY_DEFINITIONS, value);
+}
 
 export type BrowserKeyboardInput =
   | {
@@ -185,6 +198,9 @@ export type BrowserKeyboardInput =
   | {
     kind: "key";
     key: BrowserKey;
+    // CDP needs the modifier bit to distinguish Shift+Tab from Tab; without it
+    // a terminal's "\x1b[Z" reaches the page as a plain forward Tab.
+    shift?: boolean;
   };
 
 export type BrowserNavigationResult = {
@@ -954,12 +970,15 @@ export async function sendKeyboardInput(
   }
 
   const definition = keyDefinition(input.key);
+  const modifiers = input.shift ? 8 : 0;
   await session.cdp.send("Input.dispatchKeyEvent", {
     type: "keyDown",
+    modifiers,
     ...definition,
   }, session.sessionId, 1_000);
   await session.cdp.send("Input.dispatchKeyEvent", {
     type: "keyUp",
+    modifiers,
     ...definition,
   }, session.sessionId, 1_000);
   invalidateScreencast(session);

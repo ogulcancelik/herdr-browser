@@ -49,7 +49,13 @@ export type TerminalKeyInput =
       | "ArrowUp"
       | "ArrowDown"
       | "ArrowLeft"
-      | "ArrowRight";
+      | "ArrowRight"
+      | "Home"
+      | "End"
+      | "Delete"
+      | "PageUp"
+      | "PageDown";
+    shift?: boolean;
   };
 
 export type SgrMouseParseResult = {
@@ -117,7 +123,9 @@ export function parseSgrMouseInput(
     const key = keyInputAt(input, index);
     if (key) {
       flushText();
-      keys.push(key.input);
+      if (key.input) {
+        keys.push(key.input);
+      }
       index += key.length;
       continue;
     }
@@ -192,25 +200,62 @@ function viewportEventFromMouseEvent(
   return { kind: "click", click: point };
 }
 
-function keyInputAt(input: string, index: number): { input: TerminalKeyInput; length: number } | null {
-  const sequence = input.slice(index);
-  const named: Array<[string, TerminalKeyInput]> = [
-    ["\x1b[A", { kind: "key", key: "ArrowUp" }],
-    ["\x1b[B", { kind: "key", key: "ArrowDown" }],
-    ["\x1b[C", { kind: "key", key: "ArrowRight" }],
-    ["\x1b[D", { kind: "key", key: "ArrowLeft" }],
-    ["\r", { kind: "key", key: "Enter" }],
-    ["\n", { kind: "key", key: "Enter" }],
-    ["\t", { kind: "key", key: "Tab" }],
-    ["\x7f", { kind: "key", key: "Backspace" }],
-    ["\b", { kind: "key", key: "Backspace" }],
-    ["\x1b", { kind: "key", key: "Escape" }],
-  ];
+// Terminals encode most non-printing keys as multi-character escape sequences.
+// Both the CSI (ESC [) and SS3 (ESC O) forms are listed because a terminal in
+// application-cursor mode sends the latter for the same physical keys.
+const NAMED_KEY_SEQUENCES: Array<[string, TerminalKeyInput]> = [
+  ["\x1b[A", { kind: "key", key: "ArrowUp" }],
+  ["\x1b[B", { kind: "key", key: "ArrowDown" }],
+  ["\x1b[C", { kind: "key", key: "ArrowRight" }],
+  ["\x1b[D", { kind: "key", key: "ArrowLeft" }],
+  ["\x1bOA", { kind: "key", key: "ArrowUp" }],
+  ["\x1bOB", { kind: "key", key: "ArrowDown" }],
+  ["\x1bOC", { kind: "key", key: "ArrowRight" }],
+  ["\x1bOD", { kind: "key", key: "ArrowLeft" }],
+  ["\x1b[H", { kind: "key", key: "Home" }],
+  ["\x1b[F", { kind: "key", key: "End" }],
+  ["\x1bOH", { kind: "key", key: "Home" }],
+  ["\x1bOF", { kind: "key", key: "End" }],
+  ["\x1b[1~", { kind: "key", key: "Home" }],
+  ["\x1b[4~", { kind: "key", key: "End" }],
+  ["\x1b[7~", { kind: "key", key: "Home" }],
+  ["\x1b[8~", { kind: "key", key: "End" }],
+  ["\x1b[3~", { kind: "key", key: "Delete" }],
+  ["\x1b[5~", { kind: "key", key: "PageUp" }],
+  ["\x1b[6~", { kind: "key", key: "PageDown" }],
+  ["\x1b[Z", { kind: "key", key: "Tab", shift: true }],
+  ["\r", { kind: "key", key: "Enter" }],
+  ["\n", { kind: "key", key: "Enter" }],
+  ["\t", { kind: "key", key: "Tab" }],
+  ["\x7f", { kind: "key", key: "Backspace" }],
+  ["\b", { kind: "key", key: "Backspace" }],
+];
 
-  for (const [prefix, value] of named) {
+// A complete but unrecognized CSI/SS3 sequence. Matching it matters as much as
+// matching the named keys: bare "\x1b" used to be treated as Escape, so every
+// unhandled sequence decomposed into Escape plus its own tail as printable
+// text — pressing End typed "[F" into the focused field.
+const UNKNOWN_ESCAPE_SEQUENCE = /^\x1b(?:\[[0-9;?]*[ -/]*[@-~]|O[@-~]|[@-Z\\-_])/;
+
+function keyInputAt(
+  input: string,
+  index: number,
+): { input: TerminalKeyInput | null; length: number } | null {
+  const sequence = input.slice(index);
+  for (const [prefix, value] of NAMED_KEY_SEQUENCES) {
     if (sequence.startsWith(prefix)) {
       return { input: value, length: prefix.length };
     }
+  }
+  const unknown = UNKNOWN_ESCAPE_SEQUENCE.exec(sequence);
+  if (unknown) {
+    // Consumed and dropped rather than typed. Forwarding an unknown chord as
+    // Escape would also be wrong: Escape closes dialogs and cancels input.
+    return { input: null, length: unknown[0].length };
+  }
+  // A lone ESC with nothing following it is a real Escape keypress.
+  if (sequence.startsWith("\x1b")) {
+    return { input: { kind: "key", key: "Escape" }, length: 1 };
   }
   return null;
 }
@@ -231,6 +276,9 @@ function isIncompleteMousePrefix(input: string): boolean {
   return "\x1b[<".startsWith(input) || /^\x1b\[<[0-9;]*$/.test(input);
 }
 
+// A sequence split across two stdin reads must be held, not decoded. Guarding
+// only "\x1b" and "\x1b[" meant a chunk ending mid-sequence (e.g. "\x1b[3" of
+// Delete) was decoded as Escape plus printable text.
 function isIncompleteKeyPrefix(input: string): boolean {
-  return input === "\x1b" || input === "\x1b[";
+  return /^\x1b(?:\[[0-9;?]*[ -/]*|O)?$/.test(input);
 }
