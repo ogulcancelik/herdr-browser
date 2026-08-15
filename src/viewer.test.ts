@@ -402,3 +402,33 @@ test("ctrl+a and both-modifier chords are left alone", () => {
   expect(chordViewerAction(superChord(0x61, { alt: true }))).toBeNull();
   expect(chordViewerAction(superChord(0x7a))).toBeNull();
 });
+
+// The layout is asserted at a handful of widths above; this sweeps the range so
+// the claim "holds from 32 columns up" is a test rather than a manual check.
+test("the navigation row never overruns its pane from 32 columns up", () => {
+  const urls = ["", "https://a.test", `https://example.test/${"segment/".repeat(20)}`];
+  const violations: string[] = [];
+  for (let columns = 32; columns <= 120; columns += 1) {
+    for (const tabCount of [1, 2]) {
+      for (const url of urls) {
+        const toolbar = renderToolbar({
+          columns,
+          url,
+          input: { focused: false, value: "", selectedAll: false },
+          tabs: tabs.slice(0, tabCount),
+        });
+        for (const line of toolbar.text.split("\r\n")) {
+          if ([...line].length !== columns) {
+            violations.push(`${columns}col/${tabCount}tab: row width ${[...line].length}`);
+          }
+        }
+        for (const action of toolbar.layout.actions) {
+          if (action.endColumn > columns || action.startColumn < 1) {
+            violations.push(`${columns}col/${tabCount}tab: ${action.action.kind} at ${action.startColumn}..${action.endColumn}`);
+          }
+        }
+      }
+    }
+  }
+  expect(violations).toEqual([]);
+});

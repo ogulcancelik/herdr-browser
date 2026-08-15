@@ -1850,11 +1850,13 @@ function writeDiagnosticsLine(
   process.stdout.write(`\x1b[${size.rows};1H${statusText(value, size.columns)}\r`);
 }
 
-// A minimal navigation row — back, forward, reload, URL, DevTools — with the
-// tab strip promoted above it only when more than one tab exists. Stop and the
-// zoom controls moved into the overflow of that design deliberately: they are
-// reachable from the keyboard, and every row spent on chrome is a row of page
-// the pane cannot show.
+// A minimal navigation row — back, forward, reload, URL, zoom, DevTools — with
+// the tab strip promoted above it only when more than one tab exists, because
+// every row spent on chrome is a row of page the pane cannot show.
+//
+// Stop is the one control that did not survive the row and has no keyboard
+// equivalent yet: it remains reachable only through the daemon's /stop-loading
+// route and the CLI.
 export function renderToolbar(options: {
   columns: number;
   url: string;
