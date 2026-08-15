@@ -258,21 +258,23 @@ chord is consumed before this plugin can ever see it. The `ctrl+<letter>` space
 is untouched by both Ghostty and Herdr, so these bindings need no
 configuration.
 
-### Command chords
-
-The plugin also handles the macOS chords, so they behave as they would in a
-desktop browser:
+### Zoom
 
 | Chord | Action |
 |---|---|
-| `Cmd+A` | select all — the focused field, or the page if nothing is focused |
-| `Cmd+=` / `Cmd++` | zoom in |
-| `Cmd+-` | zoom out |
-| `Cmd+0` | reset zoom |
+| `Ctrl+=` / `Ctrl++` | zoom in |
+| `Ctrl+-` | zoom out |
+| `Ctrl+0` | reset zoom |
 
-They do not arrive until the terminal releases them. Ghostty binds all five by
-default and resolves a keybind before encoding the key, so nothing downstream
-ever sees them. Release them in `~/.config/ghostty/config`:
+Zoom is on Ctrl rather than Command so that the terminal keeps its own
+`Cmd+`/`Cmd-` font sizing. `Ctrl+A` likewise selects all — the focused field,
+or the whole page when nothing is focused, exactly as a desktop browser does.
+
+The Command equivalents (`Cmd+A`, `Cmd+=`, `Cmd++`, `Cmd+-`, `Cmd+0`) are
+handled too, but they never arrive unless the terminal releases them, and a
+terminal cannot release a key for one pane only — Ghostty resolves a keybind
+before the key is encoded and has no concept of which Herdr pane is focused.
+Releasing them costs Ghostty's select-all and font sizing in *every* surface:
 
 ```
 keybind = super+a=unbind
@@ -282,9 +284,7 @@ keybind = super+minus=unbind
 keybind = super+zero=unbind
 ```
 
-This is a terminal-wide setting, not a per-pane one: a terminal has no concept
-of which Herdr pane is focused, so the keys are released for every surface.
-The cost is Ghostty's own select-all and font-size controls.
+Prefer the Ctrl chords unless you specifically want that trade.
 
 Leave `super+c` and `super+v` bound: they are the terminal's own bridge to the
 system clipboard, which a headless browser cannot reach on its own.

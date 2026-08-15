@@ -159,23 +159,31 @@ const CHORD_COMMANDS: Array<{
   { codepoint: 8, alt: true, command: "deleteWordBackward" },
 ];
 
-// Command chords, for when the terminal has been configured to release them.
-// Ghostty binds super+a, super+=, super++, super+- and super+0 by default and
-// resolves a keybind before encoding the key, so these only ever arrive if the
-// user unbinds them; see the README. The plugin handles them regardless, so
-// that unbinding is the only step required.
-export function superChordAction(chord: {
+// Zoom and select-all, on either modifier.
+//
+// Ctrl is the pair that works out of the box: Ghostty binds only ctrl+tab and
+// ctrl+shift+tab, and Herdr only ctrl+b, so ctrl+= / ctrl+- / ctrl+0 arrive
+// untouched. (ctrl+= looks taken by super+ctrl+= for equalize_splits, but that
+// bind requires both modifiers.)
+//
+// Super is accepted too, for anyone who releases those keys in their terminal.
+// It is not the default suggestion: Ghostty binds super+a, super+=, super++,
+// super+- and super+0, a keybind is resolved before the key is encoded, and a
+// terminal cannot scope a release to one pane — so honouring Cmd here costs
+// terminal select-all and font sizing in every surface.
+export function chordViewerAction(chord: {
   codepoint: number;
   superKey: boolean;
   ctrl: boolean;
   alt: boolean;
 }): "selectAll" | "zoom-in" | "zoom-out" | "zoom-reset" | null {
-  if (!chord.superKey || chord.ctrl || chord.alt) {
+  if (chord.alt || (!chord.superKey && !chord.ctrl) || (chord.superKey && chord.ctrl)) {
     return null;
   }
   switch (chord.codepoint) {
+    // Ctrl+A is already an editing command; only Cmd+A routes through here.
     case 0x61:
-      return "selectAll";
+      return chord.superKey ? "selectAll" : null;
     case 0x3d:
     case 0x2b:
       return "zoom-in";
@@ -1014,7 +1022,7 @@ async function watchResize(
           return;
         }
         if (key.kind === "chord") {
-          const superAction = superChordAction(key);
+          const superAction = chordViewerAction(key);
           if (superAction === "selectAll") {
             await sendEditingCommand("selectAll");
             rerenderNeeded = true;
@@ -1260,7 +1268,7 @@ async function handleUrlInputKey(key: TerminalKeyInput, input: UrlInputState): P
     }
     if (
       editingCommandForChord(key) === "selectAll" ||
-      superChordAction(key) === "selectAll"
+      chordViewerAction(key) === "selectAll"
     ) {
       input.selectedAll = true;
       return { rerender: true, navigated: false };

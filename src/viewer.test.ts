@@ -14,7 +14,7 @@ import {
   editingCommandForChord,
   isInterruptChord,
   renderUrlModal,
-  superChordAction,
+  chordViewerAction,
   type DaemonStreamRecoveryState,
 } from "./viewer";
 import type { DaemonMetrics } from "./daemonProtocol";
@@ -377,18 +377,28 @@ const superChord = (codepoint: number, over: Partial<{ superKey: boolean; ctrl: 
   alt: Boolean(over.alt),
 });
 
-test("command chords drive select-all and browser zoom", () => {
-  expect(superChordAction(superChord(0x61))).toBe("selectAll");
-  expect(superChordAction(superChord(0x3d))).toBe("zoom-in");   // Cmd+=
-  expect(superChordAction(superChord(0x2b))).toBe("zoom-in");   // Cmd+shift+=
-  expect(superChordAction(superChord(0x2d))).toBe("zoom-out");  // Cmd+-
-  expect(superChordAction(superChord(0x30))).toBe("zoom-reset");// Cmd+0
+const ctrlChord = (codepoint: number) => ({ codepoint, superKey: false, ctrl: true, alt: false });
+
+// These need no terminal configuration at all: Ghostty binds only ctrl+tab and
+// ctrl+shift+tab, Herdr only ctrl+b.
+test("ctrl zoom chords work without releasing anything in the terminal", () => {
+  expect(chordViewerAction(ctrlChord(0x3d))).toBe("zoom-in");
+  expect(chordViewerAction(ctrlChord(0x2b))).toBe("zoom-in");
+  expect(chordViewerAction(ctrlChord(0x2d))).toBe("zoom-out");
+  expect(chordViewerAction(ctrlChord(0x30))).toBe("zoom-reset");
 });
 
-// Ctrl+A must stay an editing command; only a bare super chord takes this path.
-test("a chord without super, or with extra modifiers, is not a command chord", () => {
-  expect(superChordAction(superChord(0x61, { superKey: false, ctrl: true }))).toBeNull();
-  expect(superChordAction(superChord(0x61, { ctrl: true }))).toBeNull();
-  expect(superChordAction(superChord(0x61, { alt: true }))).toBeNull();
-  expect(superChordAction(superChord(0x7a))).toBeNull();
+test("command chords do the same, for terminals configured to release them", () => {
+  expect(chordViewerAction(superChord(0x61))).toBe("selectAll");
+  expect(chordViewerAction(superChord(0x3d))).toBe("zoom-in");
+  expect(chordViewerAction(superChord(0x2d))).toBe("zoom-out");
+  expect(chordViewerAction(superChord(0x30))).toBe("zoom-reset");
+});
+
+// Ctrl+A stays an editing command, and super+ctrl+= belongs to the terminal.
+test("ctrl+a and both-modifier chords are left alone", () => {
+  expect(chordViewerAction(ctrlChord(0x61))).toBeNull();
+  expect(chordViewerAction({ codepoint: 0x3d, superKey: true, ctrl: true, alt: false })).toBeNull();
+  expect(chordViewerAction(superChord(0x61, { alt: true }))).toBeNull();
+  expect(chordViewerAction(superChord(0x7a))).toBeNull();
 });
