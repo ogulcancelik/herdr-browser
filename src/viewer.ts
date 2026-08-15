@@ -29,7 +29,7 @@ import {
   switchTab,
   wheelMouse,
 } from "./daemonClient";
-import { nextBrowserZoom, viewportGeometry } from "./browserZoom";
+import { DEFAULT_BROWSER_ZOOM, nextBrowserZoom, viewportGeometry } from "./browserZoom";
 import {
   configuredCaptureBackend,
   configuredCaptureScale,
@@ -158,6 +158,35 @@ const CHORD_COMMANDS: Array<{
   { codepoint: 127, alt: true, command: "deleteWordBackward" },
   { codepoint: 8, alt: true, command: "deleteWordBackward" },
 ];
+
+// Command chords, for when the terminal has been configured to release them.
+// Ghostty binds super+a, super+=, super++, super+- and super+0 by default and
+// resolves a keybind before encoding the key, so these only ever arrive if the
+// user unbinds them; see the README. The plugin handles them regardless, so
+// that unbinding is the only step required.
+export function superChordAction(chord: {
+  codepoint: number;
+  superKey: boolean;
+  ctrl: boolean;
+  alt: boolean;
+}): "selectAll" | "zoom-in" | "zoom-out" | "zoom-reset" | null {
+  if (!chord.superKey || chord.ctrl || chord.alt) {
+    return null;
+  }
+  switch (chord.codepoint) {
+    case 0x61:
+      return "selectAll";
+    case 0x3d:
+    case 0x2b:
+      return "zoom-in";
+    case 0x2d:
+      return "zoom-out";
+    case 0x30:
+      return "zoom-reset";
+    default:
+      return null;
+  }
+}
 
 export function editingCommandForChord(chord: {
   codepoint: number;
@@ -985,6 +1014,20 @@ async function watchResize(
           return;
         }
         if (key.kind === "chord") {
+          const superAction = superChordAction(key);
+          if (superAction === "selectAll") {
+            await sendEditingCommand("selectAll");
+            rerenderNeeded = true;
+            continue;
+          }
+          if (superAction) {
+            context.browserZoom = superAction === "zoom-reset"
+              ? DEFAULT_BROWSER_ZOOM
+              : nextBrowserZoom(context.browserZoom, superAction === "zoom-in" ? "in" : "out");
+            await saveBrowserZoom(context.browserZoom);
+            rerenderNeeded = true;
+            continue;
+          }
           const command = editingCommandForChord(key);
           if (command) {
             await sendEditingCommand(command);
@@ -1215,7 +1258,10 @@ async function handleUrlInputKey(key: TerminalKeyInput, input: UrlInputState): P
       input.selectedAll = false;
       return { rerender: true, navigated: false };
     }
-    if (editingCommandForChord(key) === "selectAll") {
+    if (
+      editingCommandForChord(key) === "selectAll" ||
+      superChordAction(key) === "selectAll"
+    ) {
       input.selectedAll = true;
       return { rerender: true, navigated: false };
     }

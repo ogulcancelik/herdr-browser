@@ -14,6 +14,7 @@ import {
   editingCommandForChord,
   isInterruptChord,
   renderUrlModal,
+  superChordAction,
   type DaemonStreamRecoveryState,
 } from "./viewer";
 import type { DaemonMetrics } from "./daemonProtocol";
@@ -367,4 +368,27 @@ test("a long url keeps its tail visible", () => {
 
   expect(field).toContain(value.slice(-20));
   expect([...field]).toHaveLength(56);
+});
+
+const superChord = (codepoint: number, over: Partial<{ superKey: boolean; ctrl: boolean; alt: boolean }> = {}) => ({
+  codepoint,
+  superKey: over.superKey ?? true,
+  ctrl: Boolean(over.ctrl),
+  alt: Boolean(over.alt),
+});
+
+test("command chords drive select-all and browser zoom", () => {
+  expect(superChordAction(superChord(0x61))).toBe("selectAll");
+  expect(superChordAction(superChord(0x3d))).toBe("zoom-in");   // Cmd+=
+  expect(superChordAction(superChord(0x2b))).toBe("zoom-in");   // Cmd+shift+=
+  expect(superChordAction(superChord(0x2d))).toBe("zoom-out");  // Cmd+-
+  expect(superChordAction(superChord(0x30))).toBe("zoom-reset");// Cmd+0
+});
+
+// Ctrl+A must stay an editing command; only a bare super chord takes this path.
+test("a chord without super, or with extra modifiers, is not a command chord", () => {
+  expect(superChordAction(superChord(0x61, { superKey: false, ctrl: true }))).toBeNull();
+  expect(superChordAction(superChord(0x61, { ctrl: true }))).toBeNull();
+  expect(superChordAction(superChord(0x61, { alt: true }))).toBeNull();
+  expect(superChordAction(superChord(0x7a))).toBeNull();
 });
