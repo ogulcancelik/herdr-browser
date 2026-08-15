@@ -32,6 +32,7 @@ import {
   selectorPress,
   selectorType,
   sendKeyboardInput,
+  sendEditingCommands,
   setScreencastCapacityGate,
   setViewport,
   startScreencast,
@@ -688,6 +689,20 @@ async function main() {
             return json({ ok: false, error: "missing valid key payload" }, 400);
           }
           await activeInput(() => sendKeyboardInput(session, input));
+          metrics.key_events += 1;
+          return json({ ok: true } satisfies KeyResponse);
+        }
+
+        if (request.method === "POST" && url.pathname === "/command") {
+          const body = await request.json() as { commands?: unknown };
+          const commands = Array.isArray(body.commands)
+            ? body.commands.filter((value): value is string =>
+              typeof value === "string" && value.length > 0 && /^[A-Za-z]+$/.test(value))
+            : [];
+          if (commands.length === 0) {
+            return json({ ok: false, error: "missing valid commands" }, 400);
+          }
+          await activeInput(() => sendEditingCommands(session, commands));
           metrics.key_events += 1;
           return json({ ok: true } satisfies KeyResponse);
         }

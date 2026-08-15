@@ -20,6 +20,7 @@ import {
   openUrl,
   reload,
   screenshotData,
+  sendEditingCommand,
   sendKey,
   setViewport,
   startGraphicsStream,
@@ -65,6 +66,70 @@ const TAB_STRIP_ROWS = 1;
 
 export function toolbarRowsForTabs(tabCount: number): number {
   return tabCount > 1 ? NAV_ROWS + TAB_STRIP_ROWS : NAV_ROWS;
+}
+
+// Chords are mapped to Chrome editing commands rather than dispatched as
+// keystrokes: a synthetic Input.dispatchKeyEvent carrying Ctrl or Meta does
+// not trigger Chrome's built-in editing actions, because those live in the
+// browser command table rather than the renderer. Only the `commands`
+// parameter reaches them.
+//
+// The bindings are Ctrl-based on purpose. On macOS Ghostty consumes almost the
+// entire super+<letter> space by default (a c d e f g j k n q t v w z), and a
+// keybind is resolved before the key is ever encoded, so Cmd chords cannot
+// reach this process at all unless the user unbinds them. The ctrl+<letter>
+// space is untouched by both Ghostty and herdr, so these work out of the box.
+//
+// Deliberately absent: Ctrl+C (reserved as the pane's interrupt) and Ctrl+B
+// (herdr's own prefix key).
+const CHORD_COMMANDS: Array<{
+  codepoint: number;
+  ctrl?: boolean;
+  alt?: boolean;
+  shift?: boolean;
+  command: string;
+}> = [
+  { codepoint: 0x61, ctrl: true, command: "selectAll" },
+  { codepoint: 0x78, ctrl: true, command: "cut" },
+  { codepoint: 0x76, ctrl: true, command: "paste" },
+  { codepoint: 0x63, ctrl: true, shift: true, command: "copy" },
+  { codepoint: 0x7a, ctrl: true, command: "undo" },
+  { codepoint: 0x7a, ctrl: true, shift: true, command: "redo" },
+  { codepoint: 0x79, ctrl: true, command: "redo" },
+  { codepoint: 0x77, ctrl: true, command: "deleteWordBackward" },
+  { codepoint: 127, alt: true, command: "deleteWordBackward" },
+  { codepoint: 8, alt: true, command: "deleteWordBackward" },
+];
+
+export function editingCommandForChord(chord: {
+  codepoint: number;
+  ctrl: boolean;
+  alt: boolean;
+  shift: boolean;
+}): string | null {
+  for (const entry of CHORD_COMMANDS) {
+    if (
+      entry.codepoint === chord.codepoint &&
+      Boolean(entry.ctrl) === chord.ctrl &&
+      Boolean(entry.alt) === chord.alt &&
+      Boolean(entry.shift) === chord.shift
+    ) {
+      return entry.command;
+    }
+  }
+  return null;
+}
+
+// Ctrl+C used to be detected by scanning the raw stdin chunk for a 0x03 byte.
+// That breaks twice under the keyboard protocol: Ctrl+C now arrives as a CSI-u
+// event and never produces 0x03, and any pasted payload merely containing a
+// 0x03 byte killed the pane.
+export function isInterruptChord(key: TerminalKeyInput): boolean {
+  return key.kind === "chord" &&
+    key.codepoint === 0x63 &&
+    key.ctrl &&
+    !key.alt &&
+    !key.shift;
 }
 
 // DevTools has no terminal representation, so it opens in the desktop browser
@@ -719,7 +784,11 @@ async function watchResize(
       clearTimeout(escapeTimer);
       escapeTimer = null;
     }
-    if (hasByte(chunk, 0x03)) {
+    // Legacy interrupt only: an exact single 0x03 byte. The previous check
+    // scanned the whole chunk, so a paste merely containing 0x03 killed the
+    // pane. Under the keyboard protocol Ctrl+C arrives as a CSI-u chord and is
+    // handled after parsing instead.
+    if (chunk.length === 1 && chunk[0] === 0x03) {
       void cleanupAndExit(context, 130);
       return;
     }
@@ -815,6 +884,20 @@ async function watchResize(
     } else {
       rerenderNeeded = await dispatchPointerInputs(parsed) || rerenderNeeded;
       for (const key of parsed.keys) {
+        if (isInterruptChord(key)) {
+          void cleanupAndExit(context, 130);
+          return;
+        }
+        if (key.kind === "chord") {
+          const command = editingCommandForChord(key);
+          if (command) {
+            await sendEditingCommand(command);
+            rerenderNeeded = true;
+          }
+          // An unmapped chord is dropped rather than typed. Forwarding its
+          // codepoint as text would insert a literal character.
+          continue;
+        }
         await sendKey(key);
         rerenderNeeded = true;
         if (
@@ -1027,6 +1110,16 @@ async function handleUrlInputKey(key: TerminalKeyInput, input: UrlInputState): P
     return { rerender: true, navigated: false };
   }
 
+  if (key.kind === "chord") {
+    // Select-all is the one chord the URL editor implements itself; the rest
+    // belong to the page and are ignored while the URL bar has focus.
+    if (editingCommandForChord(key) === "selectAll") {
+      input.selectedAll = true;
+      return { rerender: true, navigated: false };
+    }
+    return { rerender: false, navigated: false };
+  }
+
   if (key.key === "Backspace") {
     if (input.selectedAll) {
       input.value = "";
@@ -1135,6 +1228,12 @@ function enableMouseReporting() {
   }
   mouseReportingActive = true;
   process.stdout.write("\x1b[?1000h\x1b[?1003h\x1b[?1006h");
+  // Push kitty keyboard flag 1 (disambiguate escape codes) so Ctrl and Alt
+  // chords arrive as CSI-u events instead of bare control bytes. Flag 1 only:
+  // it leaves text-producing keys, Enter, Tab and Backspace on their legacy
+  // encodings, so ordinary typing is untouched. Flag 8 (report all keys) would
+  // stop text being sent at all and break every existing input path.
+  process.stdout.write("\x1b[>1u");
 }
 
 function disableMouseReporting() {
@@ -1142,6 +1241,9 @@ function disableMouseReporting() {
     return;
   }
   mouseReportingActive = false;
+  // Pop the keyboard flags before the mouse modes; leaving a terminal in
+  // kitty-keyboard mode after the pane exits is a broken terminal.
+  process.stdout.write("\x1b[<1u");
   process.stdout.write("\x1b[?1006l\x1b[?1003l\x1b[?1000l");
 }
 

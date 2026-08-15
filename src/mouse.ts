@@ -56,6 +56,19 @@ export type TerminalKeyInput =
       | "PageUp"
       | "PageDown";
     shift?: boolean;
+  }
+  // A modifier chord decoded from the kitty keyboard protocol. Kept separate
+  // from "key" because the viewer maps these to Chrome editing commands rather
+  // than dispatching them as keystrokes — synthetic key events with Ctrl or
+  // Meta set do not trigger Chrome's built-in editing actions at all.
+  | {
+    kind: "chord";
+    codepoint: number;
+    ctrl: boolean;
+    alt: boolean;
+    shift: boolean;
+    meta: boolean;
+    superKey: boolean;
   };
 
 export type SgrMouseParseResult = {
@@ -118,6 +131,18 @@ export function parseSgrMouseInput(
     if (isIncompleteKeyPrefix(suffix)) {
       flushText();
       return { clicks, wheels, moves, mouseEvents, keys, remainder: suffix };
+    }
+
+    // Must precede keyInputAt: its unknown-escape branch would otherwise
+    // swallow every CSI-u event as an unrecognized sequence.
+    const chord = chordInputAt(suffix);
+    if (chord) {
+      flushText();
+      if (chord.input) {
+        keys.push(chord.input);
+      }
+      index += chord.length;
+      continue;
     }
 
     const key = keyInputAt(input, index);
@@ -237,6 +262,51 @@ const NAMED_KEY_SEQUENCES: Array<[string, TerminalKeyInput]> = [
 // text — pressing End typed "[F" into the focused field.
 const UNKNOWN_ESCAPE_SEQUENCE = /^\x1b(?:\[[0-9;?]*[ -/]*[@-~]|O[@-~]|[@-Z\\-_])/;
 
+// CSI unicode-key-code [ :alternates ] [ ; modifiers[:event-type] ] u
+// Alternates and event type are parsed only so they can be discarded; the
+// plugin requests neither, but a terminal may send them if another consumer
+// escalated the flags.
+const CSI_U_EVENT = /^\x1b\[([0-9]+)(?::[0-9:]*)?(?:;([0-9]+)(?::([0-9]+))?)?u/;
+
+// Modifier bitmask from the kitty keyboard protocol, sent as 1 + mask.
+const KITTY_SHIFT = 1;
+const KITTY_ALT = 2;
+const KITTY_CTRL = 4;
+const KITTY_SUPER = 8;
+const KITTY_META = 32;
+
+export function chordInputAt(
+  sequence: string,
+): { input: TerminalKeyInput | null; length: number } | null {
+  const match = CSI_U_EVENT.exec(sequence);
+  if (!match) {
+    return null;
+  }
+  const length = match[0].length;
+  // Event type 3 is a key release. The plugin dispatches on press only, so a
+  // release is consumed and dropped rather than sent twice.
+  if (match[3] === "3") {
+    return { input: null, length };
+  }
+  const mask = match[2] ? Number.parseInt(match[2], 10) - 1 : 0;
+  const codepoint = Number.parseInt(match[1], 10);
+  if (!Number.isFinite(codepoint) || mask < 0) {
+    return { input: null, length };
+  }
+  return {
+    input: {
+      kind: "chord",
+      codepoint,
+      shift: (mask & KITTY_SHIFT) !== 0,
+      alt: (mask & KITTY_ALT) !== 0,
+      ctrl: (mask & KITTY_CTRL) !== 0,
+      superKey: (mask & KITTY_SUPER) !== 0,
+      meta: (mask & KITTY_META) !== 0,
+    },
+    length,
+  };
+}
+
 function keyInputAt(
   input: string,
   index: number,
@@ -280,5 +350,5 @@ function isIncompleteMousePrefix(input: string): boolean {
 // only "\x1b" and "\x1b[" meant a chunk ending mid-sequence (e.g. "\x1b[3" of
 // Delete) was decoded as Escape plus printable text.
 function isIncompleteKeyPrefix(input: string): boolean {
-  return /^\x1b(?:\[[0-9;?]*[ -/]*|O)?$/.test(input);
+  return /^\x1b(?:\[[0-9;:?]*[ -/]*|O)?$/.test(input);
 }

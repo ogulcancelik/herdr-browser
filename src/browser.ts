@@ -984,6 +984,24 @@ export async function sendKeyboardInput(
   invalidateScreencast(session);
 }
 
+// Chrome's built-in editing actions (select-all, cut, undo, word-delete) live
+// in the browser command table, not the renderer, so a synthetic key event
+// carrying Ctrl or Meta does not reach them however faithfully it is built.
+// The `commands` parameter is the only vehicle that does. It runs on
+// rawKeyDown/keyDown/char but not keyUp, and an unknown name is a silent
+// no-op, so the payload is deliberately minimal.
+export async function sendEditingCommands(
+  session: BrowserSession,
+  commands: string[],
+): Promise<void> {
+  boostScreencast(session);
+  await session.cdp.send("Input.dispatchKeyEvent", {
+    type: "rawKeyDown",
+    commands,
+  }, session.sessionId, 1_000);
+  invalidateScreencast(session);
+}
+
 export async function pageText(session: BrowserSession): Promise<string> {
   const value = await evaluate(session, "document.body ? document.body.innerText : ''");
   return typeof value === "string" ? value : "";

@@ -11,6 +11,8 @@ import {
   shouldRecoverDaemonStream,
   toolbarActionsFromMouseEvents,
   toolbarRowsForTabs,
+  editingCommandForChord,
+  isInterruptChord,
   type DaemonStreamRecoveryState,
 } from "./viewer";
 import type { DaemonMetrics } from "./daemonProtocol";
@@ -288,4 +290,43 @@ test("direct stream backoff doubles from the minimum and is capped", () => {
     .toBe(DIRECT_STREAM_MAX_BACKOFF_MS);
   expect(nextDirectStreamBackoffMs(DIRECT_STREAM_MAX_BACKOFF_MS * 4))
     .toBe(DIRECT_STREAM_MAX_BACKOFF_MS);
+});
+
+const chord = (codepoint: number, mods: Partial<{ ctrl: boolean; alt: boolean; shift: boolean }> = {}) => ({
+  codepoint,
+  ctrl: Boolean(mods.ctrl),
+  alt: Boolean(mods.alt),
+  shift: Boolean(mods.shift),
+});
+
+test("ctrl chords map to Chrome editing commands", () => {
+  expect(editingCommandForChord(chord(0x61, { ctrl: true }))).toBe("selectAll");
+  expect(editingCommandForChord(chord(0x78, { ctrl: true }))).toBe("cut");
+  expect(editingCommandForChord(chord(0x7a, { ctrl: true }))).toBe("undo");
+  expect(editingCommandForChord(chord(0x7a, { ctrl: true, shift: true }))).toBe("redo");
+  expect(editingCommandForChord(chord(0x63, { ctrl: true, shift: true }))).toBe("copy");
+  expect(editingCommandForChord(chord(127, { alt: true }))).toBe("deleteWordBackward");
+});
+
+// Ctrl+C is the pane's interrupt and Ctrl+B is herdr's prefix; neither may be
+// claimed as an editing shortcut.
+test("reserved chords are not mapped", () => {
+  expect(editingCommandForChord(chord(0x63, { ctrl: true }))).toBeNull();
+  expect(editingCommandForChord(chord(0x62, { ctrl: true }))).toBeNull();
+  expect(editingCommandForChord(chord(0x61))).toBeNull();
+});
+
+test("modifiers must match exactly, so a plain letter never fires a command", () => {
+  expect(editingCommandForChord(chord(0x61, { ctrl: true, alt: true }))).toBeNull();
+  expect(editingCommandForChord(chord(0x61, { ctrl: true, shift: true }))).toBeNull();
+});
+
+test("the interrupt chord is recognized from a decoded event, not a raw byte", () => {
+  expect(isInterruptChord({
+    kind: "chord", codepoint: 0x63, ctrl: true, alt: false, shift: false, meta: false, superKey: false,
+  })).toBe(true);
+  expect(isInterruptChord({
+    kind: "chord", codepoint: 0x63, ctrl: true, alt: false, shift: true, meta: false, superKey: false,
+  })).toBe(false);
+  expect(isInterruptChord({ kind: "text", text: "\x03" })).toBe(false);
 });

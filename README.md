@@ -222,6 +222,44 @@ is the recommended transient, popup-like browser surface. True Herdr `popup`
 placement is not supported because popups do not have the pane identity needed
 by the graphics stream.
 
+## Keyboard Shortcuts
+
+Editing shortcuts work inside the page:
+
+| Chord | Action |
+|---|---|
+| `Ctrl+A` | select all |
+| `Ctrl+X` | cut |
+| `Ctrl+V` | paste |
+| `Ctrl+Shift+C` | copy |
+| `Ctrl+Z` / `Ctrl+Shift+Z` | undo / redo |
+| `Ctrl+W`, `Alt+Backspace` | delete word backwards |
+
+They are Ctrl-based rather than Command-based on purpose. A terminal resolves
+its own keybinds before encoding a key, and on macOS Ghostty binds most of the
+`super+<letter>` space by default — `super+a` is `select_all` — so a Command
+chord is consumed before this plugin can ever see it. The `ctrl+<letter>` space
+is untouched by both Ghostty and Herdr, so these bindings need no
+configuration.
+
+To use the macOS chords instead, unbind them in `~/.config/ghostty/config`:
+
+```
+keybind = super+a=unbind
+keybind = super+z=unbind
+```
+
+Leave `super+c` and `super+v` bound: they are the terminal's own bridge to the
+system clipboard, which a headless browser cannot reach on its own.
+
+`Ctrl+C` closes the pane and `Ctrl+B` is Herdr's prefix, so neither is
+available as a page shortcut — copy is `Ctrl+Shift+C`.
+
+Chords reach the pane through the Kitty keyboard protocol, which the browser
+pane enables for itself (progressive-enhancement flag 1, "disambiguate escape
+codes"). Ordinary typing, Enter, Tab and Backspace keep their legacy
+encodings.
+
 ## Keybindings
 
 Add custom commands to your Herdr configuration to open the browser without a

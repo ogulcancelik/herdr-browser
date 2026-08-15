@@ -284,6 +284,11 @@ export async function sendKey(input: BrowserKeyboardInput): Promise<KeyResponse>
   return await request<KeyResponse>(state, "POST", "/key", input);
 }
 
+export async function sendEditingCommand(command: string): Promise<KeyResponse> {
+  const state = await ensureDaemon();
+  return await request<KeyResponse>(state, "POST", "/command", { commands: [command] });
+}
+
 export async function pageText(): Promise<PageTextResponse> {
   const state = await ensureDaemon();
   return await request<PageTextResponse>(state, "GET", "/text");

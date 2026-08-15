@@ -269,3 +269,47 @@ test("a partial escape sequence is held as a remainder", () => {
     expect(result.remainder).toBe(partial);
   }
 });
+
+test("kitty CSI-u chords decode with their modifier bits", () => {
+  expect(parse("\x1b[97;5u")).toEqual([
+    { kind: "chord", codepoint: 97, ctrl: true, alt: false, shift: false, meta: false, superKey: false },
+  ]);
+  // 1 + 8 = super (Cmd on macOS)
+  expect(parse("\x1b[97;9u")).toEqual([
+    { kind: "chord", codepoint: 97, ctrl: false, alt: false, shift: false, meta: false, superKey: true },
+  ]);
+  // 1 + 4 + 1 = ctrl+shift
+  expect(parse("\x1b[99;6u")).toEqual([
+    { kind: "chord", codepoint: 99, ctrl: true, alt: false, shift: true, meta: false, superKey: false },
+  ]);
+  // no modifier section at all
+  expect(parse("\x1b[97u")).toEqual([
+    { kind: "chord", codepoint: 97, ctrl: false, alt: false, shift: false, meta: false, superKey: false },
+  ]);
+});
+
+test("a key-release CSI-u event is consumed without dispatching twice", () => {
+  expect(parse("\x1b[97;5:3u")).toEqual([]);
+  expect(parse("\x1b[97;5:1u")).toEqual([
+    { kind: "chord", codepoint: 97, ctrl: true, alt: false, shift: false, meta: false, superKey: false },
+  ]);
+});
+
+// The unknown-escape branch would otherwise swallow every chord.
+test("CSI-u is matched before the unknown-escape fallback", () => {
+  expect(parse("\x1b[97;5u\x1b[98;5u")).toHaveLength(2);
+});
+
+test("alternate-key sections are parsed and discarded", () => {
+  expect(parse("\x1b[97:65;5u")).toEqual([
+    { kind: "chord", codepoint: 97, ctrl: true, alt: false, shift: false, meta: false, superKey: false },
+  ]);
+});
+
+test("a partial CSI-u sequence is held, not decoded", () => {
+  for (const partial of ["\x1b[97", "\x1b[97;", "\x1b[97;5", "\x1b[97:65;"]) {
+    const r = parseSgrMouseInput(partial, { columns: 100, rows: 40, viewport: { width: 1000, height: 800 } });
+    expect(r.keys).toEqual([]);
+    expect(r.remainder).toBe(partial);
+  }
+});
