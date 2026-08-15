@@ -1671,25 +1671,34 @@ export function renderToolbar(options: {
     ? `${options.input.value}${options.input.selectedAll ? " <all>" : "_"}`
     : options.url;
 
-  // DevTools is pinned to the right edge, like the trailing controls in a
-  // desktop browser toolbar. It is laid out last so it can claim its columns
-  // regardless of how long the URL is, and the URL is truncated to fit.
-  const devtoolsLabel = "[DevTools]";
+  // Zoom and DevTools are pinned to the right edge, like the trailing controls
+  // of a desktop browser toolbar. They are laid out last so they keep their
+  // columns however long the URL is, and the URL truncates to fit.
+  const trailing: Array<{ label: string; action: ToolbarAction }> = [
+    { label: "[-]", action: { kind: "zoom-out" } },
+    { label: "[+]", action: { kind: "zoom-in" } },
+    { label: "[DevTools]", action: { kind: "devtools" } },
+  ];
+  const trailingText = trailing.map((item) => item.label).join(" ");
   const navPrefix = `${controlParts.join("")}`;
-  const devtoolsStart = Math.max(
+  const trailingStart = Math.max(
     navPrefix.length + 1,
-    options.columns - devtoolsLabel.length + 1,
+    options.columns - trailingText.length + 1,
   );
-  const urlRoom = Math.max(0, devtoolsStart - urlStartColumn - 1);
+  const urlRoom = Math.max(0, trailingStart - urlStartColumn - 1);
   const shownValue = value.length > urlRoom ? compactText(value, urlRoom) : value;
-  const gap = Math.max(0, devtoolsStart - (urlStartColumn + shownValue.length));
-  const navText = `${navPrefix}${shownValue}${" ".repeat(gap)}${devtoolsLabel}`;
-  actions.push({
-    row: navRow,
-    startColumn: devtoolsStart,
-    endColumn: devtoolsStart + devtoolsLabel.length - 1,
-    action: { kind: "devtools" },
-  });
+  const gap = Math.max(0, trailingStart - (urlStartColumn + shownValue.length));
+  const navText = `${navPrefix}${shownValue}${" ".repeat(gap)}${trailingText}`;
+  let trailingColumn = trailingStart;
+  for (const item of trailing) {
+    actions.push({
+      row: navRow,
+      startColumn: trailingColumn,
+      endColumn: trailingColumn + item.label.length - 1,
+      action: item.action,
+    });
+    trailingColumn += item.label.length + 1;
+  }
 
   const rows = showTabs ? 2 : 1;
   const text = showTabs

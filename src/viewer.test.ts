@@ -15,6 +15,8 @@ import {
 } from "./viewer";
 import type { DaemonMetrics } from "./daemonProtocol";
 
+const navRowOf = (toolbar: { layout: { urlRow: number } }) => toolbar.layout.urlRow;
+
 const tabs = [
   { targetId: "one", title: "First", url: "https://one.test", active: true },
   { targetId: "two", title: "Second", url: "https://two.test", active: false },
@@ -33,7 +35,7 @@ test("browser toolbar renders tabs above navigation and URL controls", () => {
   expect(tabRow).toContain("[2 Second][x]");
   expect(tabRow).toContain("[+]");
   expect(controlRow).toContain("[<] [>] [R] │ https://one.test");
-  expect(controlRow).toContain("[DevTools]");
+  expect(controlRow).toContain("[-] [+] [DevTools]");
   expect(tabRow).toHaveLength(100);
   expect(controlRow).toHaveLength(100);
   expect(toolbar.layout.rows).toBe(2);
@@ -61,7 +63,7 @@ test("toolbar rows follow the tab count", () => {
   expect(toolbarRowsForTabs(9)).toBe(2);
 });
 
-test("devtools sits at the right edge and is clickable there", () => {
+test("zoom and devtools sit at the right edge and are clickable there", () => {
   const columns = 100;
   const toolbar = renderToolbar({
     columns,
@@ -69,13 +71,19 @@ test("devtools sits at the right edge and is clickable there", () => {
     input: { focused: false, value: "", selectedAll: false },
     tabs: [tabs[0]],
   });
-  const devtools = toolbar.layout.actions.find((item) => item.action.kind === "devtools");
+  const at = (kind: string) => toolbar.layout.actions.find((item) => item.action.kind === kind)!;
+  const devtools = at("devtools");
 
-  expect(devtools).toBeDefined();
-  expect(devtools!.endColumn).toBe(columns);
+  expect(devtools.endColumn).toBe(columns);
   expect(toolbarActionsFromMouseEvents([
-    { button: 0, column: devtools!.startColumn, row: devtools!.row, released: true },
-  ], toolbar.layout)).toEqual([{ kind: "devtools" }]);
+    { button: 0, column: at("zoom-out").startColumn, row: navRowOf(toolbar), released: true },
+    { button: 0, column: at("zoom-in").startColumn, row: navRowOf(toolbar), released: true },
+    { button: 0, column: devtools.startColumn, row: navRowOf(toolbar), released: true },
+  ], toolbar.layout)).toEqual([
+    { kind: "zoom-out" },
+    { kind: "zoom-in" },
+    { kind: "devtools" },
+  ]);
 });
 
 // A URL longer than the space before the DevTools button must be truncated
