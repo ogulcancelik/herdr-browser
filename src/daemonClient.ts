@@ -45,6 +45,7 @@ import type {
 import type { BrowserKeyboardInput } from "./browser";
 import { applyBrowserConfigEnv, loadConfig } from "./config";
 import { reapStaleChrome } from "./staleChrome";
+import { configuredAudioEnabled, configuredCdpPort } from "./chrome";
 
 const DAEMON_REQUEST_TIMEOUT_MS = 10_000;
 let defaultViewId: string | null = process.env.HERDR_BROWSER_VIEW_ID?.trim() || null;
@@ -578,8 +579,12 @@ export function daemonConfigMatches(state: DaemonState): boolean {
   const cadenceMatches =
     (state.screencastEveryNthFrame ?? DEFAULT_SCREENCAST_EVERY_NTH_FRAME) ===
     configuredScreencastEveryNthFrame();
-  const profileMatches = state.profileDir === chromeProfileDir();
-  return captureBackendMatches && cadenceMatches && profileMatches;
+  const attachedCdpPort = configuredCdpPort();
+  const cdpPortMatches = (state.attachedCdpPort ?? null) === attachedCdpPort;
+  const audioMatches = attachedCdpPort !== null ||
+    (state.audioEnabled ?? false) === configuredAudioEnabled();
+  const profileMatches = attachedCdpPort !== null || state.profileDir === chromeProfileDir();
+  return captureBackendMatches && cadenceMatches && profileMatches && cdpPortMatches && audioMatches;
 }
 
 async function readDaemonState(): Promise<DaemonState | null> {

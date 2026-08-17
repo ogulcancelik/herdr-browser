@@ -3,6 +3,7 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import {
   automationDescriptor,
   captureFrameData,
+  captureScreenshotData,
   currentPageInfo,
   goBack,
   listTabs,
@@ -20,6 +21,29 @@ import { ScreencastAckPacer } from "./screencastAckPacer";
 
 const originalFetch = globalThis.fetch;
 const originalCaptureBackend = process.env.HERDR_BROWSER_CAPTURE_BACKEND;
+
+test("captureScreenshotData bounds the visual viewport in DIP coordinates", async () => {
+  const calls: Array<{ method: string; params?: unknown; sessionId?: string }> = [];
+  const session = fakeSession({
+    history: { currentIndex: 0, entries: [{ id: 1, url: "about:blank", title: "" }] },
+    title: "",
+    viewport: { width: 800, height: 600, deviceScaleFactor: 2 },
+    visualViewport: { x: 12, y: 34, width: 800, height: 600, zoom: 1.25 },
+    calls,
+  });
+
+  await captureScreenshotData(session, { maxWidth: 800, maxHeight: 600 });
+
+  expect(calls.at(-1)).toEqual({
+    method: "Page.captureScreenshot",
+    params: {
+      format: "png",
+      fromSurface: true,
+      clip: { x: 15, y: 42.5, width: 1000, height: 750, scale: 0.4 },
+    },
+    sessionId: "session-1",
+  });
+});
 
 afterEach(() => {
   globalThis.fetch = originalFetch;
@@ -595,6 +619,7 @@ type FakeSessionOptions = {
     deviceScaleFactor?: number;
     pageScaleFactor?: number;
   };
+  visualViewport?: { x: number; y: number; width: number; height: number; zoom: number };
   activeTargetId?: string;
   activeSessionId?: string;
   tabs?: Array<{ targetId: string; sessionId: string; title: string; url: string }>;
@@ -640,6 +665,17 @@ function fakeSession(options: FakeSessionOptions): BrowserSession {
       }
       if (method === "Page.captureScreenshot") {
         return { data: options.screenshotData ?? "" };
+      }
+      if (method === "Page.getLayoutMetrics") {
+        return {
+          cssVisualViewport: {
+            pageX: options.visualViewport?.x ?? 0,
+            pageY: options.visualViewport?.y ?? 0,
+            clientWidth: options.visualViewport?.width ?? options.viewport?.width ?? 1,
+            clientHeight: options.visualViewport?.height ?? options.viewport?.height ?? 1,
+            zoom: options.visualViewport?.zoom ?? 1,
+          },
+        };
       }
       if (method === "Runtime.evaluate") {
         if (params?.expression?.includes("document.elementFromPoint")) {

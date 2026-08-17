@@ -46,6 +46,64 @@ test("daemon profile must match the configured per-session directory", () => {
   expect(daemonConfigMatches({ ...state, profileDir: undefined })).toBe(false);
 });
 
+test("daemon attachment must match the configured CDP port", () => {
+  const previous = process.env.HERDR_BROWSER_CDP_PORT;
+  process.env.HERDR_BROWSER_CDP_PORT = "9222";
+  try {
+    expect(daemonConfigMatches({ ...state, profileDir: undefined, attachedCdpPort: 9222 })).toBe(true);
+    expect(daemonConfigMatches({ ...state, profileDir: undefined, attachedCdpPort: 9333 })).toBe(false);
+    expect(daemonConfigMatches({ ...state, profileDir: undefined, attachedCdpPort: null })).toBe(false);
+  } finally {
+    if (previous === undefined) {
+      delete process.env.HERDR_BROWSER_CDP_PORT;
+    } else {
+      process.env.HERDR_BROWSER_CDP_PORT = previous;
+    }
+  }
+});
+
+test("daemon audio mode must match the configured output mode", () => {
+  const previous = process.env.HERDR_BROWSER_AUDIO_ENABLED;
+  process.env.HERDR_BROWSER_AUDIO_ENABLED = "1";
+  try {
+    expect(daemonConfigMatches({ ...state, audioEnabled: true })).toBe(true);
+    expect(daemonConfigMatches({ ...state, audioEnabled: false })).toBe(false);
+    expect(daemonConfigMatches({ ...state, audioEnabled: undefined })).toBe(false);
+  } finally {
+    if (previous === undefined) {
+      delete process.env.HERDR_BROWSER_AUDIO_ENABLED;
+    } else {
+      process.env.HERDR_BROWSER_AUDIO_ENABLED = previous;
+    }
+  }
+});
+
+test("attached Chrome audio is externally managed", () => {
+  const previousPort = process.env.HERDR_BROWSER_CDP_PORT;
+  const previousAudio = process.env.HERDR_BROWSER_AUDIO_ENABLED;
+  process.env.HERDR_BROWSER_CDP_PORT = "9222";
+  process.env.HERDR_BROWSER_AUDIO_ENABLED = "1";
+  try {
+    expect(daemonConfigMatches({
+      ...state,
+      profileDir: undefined,
+      attachedCdpPort: 9222,
+      audioEnabled: undefined,
+    })).toBe(true);
+  } finally {
+    if (previousPort === undefined) {
+      delete process.env.HERDR_BROWSER_CDP_PORT;
+    } else {
+      process.env.HERDR_BROWSER_CDP_PORT = previousPort;
+    }
+    if (previousAudio === undefined) {
+      delete process.env.HERDR_BROWSER_AUDIO_ENABLED;
+    } else {
+      process.env.HERDR_BROWSER_AUDIO_ENABLED = previousAudio;
+    }
+  }
+});
+
 test("automation discovery does not start a missing daemon", async () => {
   const previous = process.env.HERDR_BROWSER_DAEMON_STATE;
   process.env.HERDR_BROWSER_DAEMON_STATE = `/tmp/herdr-browser-missing-${crypto.randomUUID()}.json`;

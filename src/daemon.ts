@@ -9,6 +9,7 @@ import {
   consoleEntries,
   clickMouse,
   captureFrameData,
+  captureScreencastRefreshFallback,
   cachedPageInfo,
   cachedTabs,
   closeTab,
@@ -45,12 +46,13 @@ import {
   type BrowserRuntime,
 } from "./browser";
 import { startCdpViewGateway, type CdpViewGateway } from "./cdpGateway";
-import { configuredCaptureBackend } from "./captureBackend";
+import { configuredCaptureBackend, type ScreencastCaptureSize } from "./captureBackend";
 import { reapStaleChrome } from "./staleChrome";
 import { configuredScreencastEveryNthFrame } from "./screencastCadence";
-import { chromeProfileDir, daemonStateFile, ensurePrivateParentDir } from "./paths";
+import { daemonStateFile, ensurePrivateParentDir } from "./paths";
 import { DEFAULT_DEVICE_SCALE_FACTOR, validDeviceScaleFactor } from "./deviceScale";
 import { SerialQueue } from "./serialQueue";
+import { configuredAudioEnabled } from "./chrome";
 import {
   PaneGraphicsStream,
   pngSizeFromBuffer,
@@ -233,7 +235,7 @@ async function main() {
     console.error("herdr-browser daemon: browser CDP connection closed unexpectedly", error?.message ?? "");
     void shutdown(1);
   });
-  runtime.chrome.process.once("exit", (code, signal) => {
+  runtime.chrome.process?.once("exit", (code, signal) => {
     if (shuttingDown) {
       return;
     }
@@ -260,7 +262,7 @@ async function main() {
           return json({
             ok: true,
             pid: process.pid,
-            chrome_pid: runtime.chrome.process.pid ?? null,
+            chrome_pid: runtime.chrome.process?.pid ?? null,
             views: views.size,
           } satisfies DaemonHealth);
         }
@@ -365,7 +367,7 @@ async function main() {
           return json({
             ok: true,
             pid: process.pid,
-            chrome_pid: session.chrome.process.pid ?? null,
+            chrome_pid: session.chrome.process?.pid ?? null,
             chrome_executable: session.chrome.executable,
             chrome_cdp_port: session.chrome.port,
             url: info.url,
@@ -380,17 +382,19 @@ async function main() {
           if (!body.targetId) {
             return json({ ok: false, error: "missing targetId" }, 400);
           }
-          return json(await activeSession(async () => ({
-            ok: true,
-            ...await switchTab(session, body.targetId as string),
-          } satisfies TabResponse)));
+          return json(await activeSession(async () => {
+            const result = await switchTab(session, body.targetId as string);
+            void view.graphicsStream?.refresh();
+            return { ok: true, ...result } satisfies TabResponse;
+          }));
         }
 
         if (request.method === "POST" && url.pathname === "/tabs") {
-          return json(await activeSession(async () => ({
-            ok: true,
-            ...await createTab(session),
-          } satisfies TabResponse)), 201);
+          return json(await activeSession(async () => {
+            const result = await createTab(session);
+            void view.graphicsStream?.refresh();
+            return { ok: true, ...result } satisfies TabResponse;
+          }), 201);
         }
 
         if (request.method === "POST" && url.pathname === "/tabs/close") {
@@ -398,10 +402,11 @@ async function main() {
           if (!body.targetId) {
             return json({ ok: false, error: "missing targetId" }, 400);
           }
-          return json(await activeSession(async () => ({
-            ok: true,
-            ...await closeTab(session, body.targetId as string),
-          } satisfies TabResponse)));
+          return json(await activeSession(async () => {
+            const result = await closeTab(session, body.targetId as string);
+            void view.graphicsStream?.refresh();
+            return { ok: true, ...result } satisfies TabResponse;
+          }));
         }
 
         if (request.method === "GET" && url.pathname === "/automation") {
@@ -421,7 +426,11 @@ async function main() {
           if (!body.url) {
             return json({ ok: false, error: "missing url" }, 400);
           }
-          const result = await activeSession(() => navigate(session, body.url as string));
+          const result = await activeSession(async () => {
+            const navigation = await navigate(session, body.url as string);
+            void view.graphicsStream?.refresh();
+            return navigation;
+          });
           return json({
             ok: true,
             url: result.url,
@@ -432,19 +441,39 @@ async function main() {
         }
 
         if (request.method === "POST" && url.pathname === "/back") {
-          return json(await activeSession(async () => ({ ok: true, ...await goBack(session) } satisfies NavigationResponse)));
+          return json(await activeSession(async () => {
+            const result = await goBack(session);
+            if (result.navigated) {
+              void view.graphicsStream?.refresh();
+            }
+            return { ok: true, ...result } satisfies NavigationResponse;
+          }));
         }
 
         if (request.method === "POST" && url.pathname === "/forward") {
-          return json(await activeSession(async () => ({ ok: true, ...await goForward(session) } satisfies NavigationResponse)));
+          return json(await activeSession(async () => {
+            const result = await goForward(session);
+            if (result.navigated) {
+              void view.graphicsStream?.refresh();
+            }
+            return { ok: true, ...result } satisfies NavigationResponse;
+          }));
         }
 
         if (request.method === "POST" && url.pathname === "/reload") {
-          return json(await activeSession(async () => ({ ok: true, ...await reloadPage(session) } satisfies NavigationResponse)));
+          return json(await activeSession(async () => {
+            const result = await reloadPage(session);
+            void view.graphicsStream?.refresh();
+            return { ok: true, ...result } satisfies NavigationResponse;
+          }));
         }
 
         if (request.method === "POST" && url.pathname === "/stop-loading") {
-          return json(await activeSession(async () => ({ ok: true, ...await stopLoading(session) } satisfies NavigationResponse)));
+          return json(await activeSession(async () => {
+            const result = await stopLoading(session);
+            void view.graphicsStream?.refresh();
+            return { ok: true, ...result } satisfies NavigationResponse;
+          }));
         }
 
         if (request.method === "POST" && url.pathname === "/eval") {
@@ -709,8 +738,10 @@ async function main() {
       startedAt: new Date().toISOString(),
       captureBackend: configuredCaptureBackend(),
       screencastEveryNthFrame: configuredScreencastEveryNthFrame(),
-      profileDir: chromeProfileDir(),
-      chromePid: runtime.chrome.process.pid ?? null,
+      profileDir: runtime.chrome.profileDir || undefined,
+      chromePid: runtime.chrome.process?.pid ?? null,
+      attachedCdpPort: runtime.chrome.external ? runtime.chrome.port : null,
+      audioEnabled: runtime.chrome.external ? undefined : configuredAudioEnabled(),
     };
     await ensurePrivateParentDir(stateFile);
     await writeFile(stateFile, `${JSON.stringify(state, null, 2)}\n`, {
@@ -742,9 +773,11 @@ async function main() {
 
 class ActiveGraphicsStream {
   private placement: PaneGraphicsPlacement;
+  private capture: ScreencastCaptureSize | null;
   private stopped = false;
   private sending = false;
   private pendingFrame: string | null = null;
+  private refreshGeneration = 0;
   private unsubscribeClose: () => void;
   private readonly drainListeners = new Set<() => void>();
 
@@ -757,6 +790,7 @@ class ActiveGraphicsStream {
     request: GraphicsStreamRequest,
   ) {
     this.placement = request.placement;
+    this.capture = request.capture;
     resetGraphicsStreamMetrics(this.metrics);
     this.metrics.active = true;
     this.metrics.started_at = new Date().toISOString();
@@ -833,7 +867,34 @@ class ActiveGraphicsStream {
   }
 
   update(request: GraphicsStreamRequest): void {
+    this.refreshGeneration += 1;
     this.placement = request.placement;
+    this.capture = request.capture;
+  }
+
+  async refresh(): Promise<void> {
+    const generation = ++this.refreshGeneration;
+    const sessionId = this.session.sessionId;
+    try {
+      const data = await captureScreencastRefreshFallback(this.session, this.capture, sessionId);
+      if (
+        data &&
+        generation === this.refreshGeneration &&
+        sessionId === this.session.sessionId
+      ) {
+        await this.sendBase64Frame(data);
+      }
+    } catch (error) {
+      if (generation !== this.refreshGeneration || sessionId !== this.session.sessionId) {
+        return;
+      }
+      // Browser commands have already succeeded; a stale pane must not change
+      // their response. Stream write failures record themselves before stopping.
+      if (!this.stopped) {
+        this.metrics.errors += 1;
+        this.metrics.last_error = error instanceof Error ? error.message : String(error);
+      }
+    }
   }
 
   async sendBase64Frame(data: string): Promise<void> {

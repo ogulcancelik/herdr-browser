@@ -39,7 +39,7 @@ export function scaledCaptureSize(
   height: number,
   scale: number,
 ): { maxWidth: number; maxHeight: number } | null {
-  if (!validCaptureScale(scale) || scale === 1) {
+  if (!validCaptureScale(scale)) {
     return null;
   }
   return {

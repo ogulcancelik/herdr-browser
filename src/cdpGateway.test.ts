@@ -35,6 +35,8 @@ describe("view-scoped CDP gateway", () => {
 
     const discovered = await client.send<{ targetInfos: Array<{ targetId: string }> }>("Target.getTargets");
     expect(discovered.targetInfos.map((target) => target.targetId)).toEqual(["owned-1"]);
+    await expect(client.send("Browser.setDownloadBehavior", { behavior: "allow" }))
+      .resolves.toEqual({});
 
     const autoAttached = client.waitFor("Target.attachedToTarget");
     const created = await client.send<{ targetId: string }>("Target.createTarget", {
@@ -67,6 +69,18 @@ describe("view-scoped CDP gateway", () => {
 
     const context = await client.send<{ browserContextId: string }>("Target.createBrowserContext");
     expect(context.browserContextId).toBe("owned-context");
+    await expect(client.send("Storage.getCookies", {
+      browserContextId: context.browserContextId,
+    })).resolves.toEqual({});
+    await expect(client.send("Browser.setDownloadBehavior", {
+      behavior: "allow",
+      browserContextId: context.browserContextId,
+    })).resolves.toEqual({});
+    await expect(client.send("Storage.clearDataForOrigin", {
+      browserContextId: context.browserContextId,
+      origin: "https://example.com",
+      storageTypes: "all",
+    })).rejects.toThrow("requires a browser context owned by this browser view");
     const contexts = await client.send<{ browserContextIds: string[] }>("Target.getBrowserContexts");
     expect(contexts.browserContextIds).toEqual(["owned-context"]);
     await expect(client.send("Target.disposeBrowserContext", {
@@ -111,9 +125,39 @@ describe("view-scoped CDP gateway", () => {
     await expect(client.send("Runtime.evaluate", {
       expression: "1",
     }, "foreign-session")).rejects.toThrow("CDP session is not owned by browser view view-a");
+    await expect(client.send("Storage.getCookies"))
+      .rejects.toThrow("requires a browser context owned by this browser view");
+    await expect(client.send("Network.clearBrowserCookies"))
+      .rejects.toThrow("not available through a view-scoped CDP gateway");
+    await expect(client.send("Browser.grantPermissions", { permissions: [] }))
+      .rejects.toThrow("requires a browser context owned by this browser view");
+    await expect(client.send("Browser.setPermission", {
+      permission: { name: "clipboard-read" },
+      setting: "granted",
+    })).rejects.toThrow("requires a browser context owned by this browser view");
+    await expect(client.send("Page.setDownloadBehavior", { behavior: "allow" }))
+      .rejects.toThrow("not available through a view-scoped CDP gateway");
+    await expect(client.send("Browser.crash"))
+      .rejects.toThrow("not available through a view-scoped CDP gateway");
+    await expect(client.send("Target.sendMessageToTarget", {
+      sessionId: "external-session",
+      message: JSON.stringify({ id: 1, method: "Network.getAllCookies" }),
+    })).rejects.toThrow("legacy tunneled CDP messages are not available");
 
     const page = await CdpClient.connect(gateway.pageWebSocketUrl("owned-1"));
     cleanups.push(() => page.close());
+    await expect(page.send("Browser.crash"))
+      .rejects.toThrow("not available through a view-scoped CDP gateway");
+    await expect(page.send("ServiceWorker.stopAllWorkers"))
+      .rejects.toThrow("not available through a view-scoped page session");
+    await expect(page.send("Network.clearBrowserCache"))
+      .rejects.toThrow("not available through a view-scoped CDP gateway");
+    await expect(page.send("Page.deleteCookie", {
+      cookieName: "session",
+      url: "https://example.com",
+    })).rejects.toThrow("not available through a view-scoped CDP gateway");
+    await expect(page.send("Page.crash"))
+      .rejects.toThrow("not available through a view-scoped CDP gateway");
     await page.send("Page.close");
     expect(owned.has("owned-1")).toBe(false);
   });

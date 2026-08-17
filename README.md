@@ -25,6 +25,7 @@ preview local development servers without leaving the terminal.
 - Bun
 - Google Chrome or Chromium
 - A Kitty graphics-compatible terminal such as Ghostty, kitty, or WezTerm
+- A Nerd Font for browser toolbar icons
 
 Enable Herdr's experimental graphics support in your Herdr configuration:
 
@@ -156,13 +157,16 @@ Example configuration:
   "linkOpenPlacement": "split",
   "splitDirection": "right",
   "focusOnOpen": true,
+  "audioEnabled": false,
   "browserZoom": 1.25,
   "showDiagnostics": false,
   "captureScale": 1,
   "captureBackend": "screenshot",
   "screencastEveryNthFrame": 1,
   "screencastPollMs": 250,
-  "profileRoot": "/absolute/path/to/herdr-browser-profiles"
+  "profileRoot": "/absolute/path/to/herdr-browser-profiles",
+  "profileDir": null,
+  "cdpPort": null
 }
 ```
 
@@ -173,6 +177,11 @@ does not change browser zoom.
 
 `showDiagnostics` reserves a bottom status row with stream and viewport metrics.
 It defaults to `false` and is intended for performance debugging.
+
+`audioEnabled` routes plugin-launched browser audio through the host's normal
+output device and defaults to `false`. Audio for a browser attached through
+`cdpPort` is managed by that external browser instead. Site autoplay policies
+still apply, so some pages require an initial click before playback begins.
 
 `captureScale` reduces the captured frame size from `0.1` through `1` and
 defaults to `1`. Frames are captured at full device pixels, so a HiDPI display
@@ -194,6 +203,25 @@ isolated by Herdr session. `profileRoot` optionally changes the parent
 directory; the sanitized Herdr session name is still appended to prevent
 Chrome profile-lock conflicts across concurrent sessions. Do not point it at a
 profile currently used by another Chrome process.
+
+`profileDir` selects one exact Chrome user-data directory and takes precedence
+over `profileRoot`. Use it when Herdr should launch and own Chromium with an
+existing profile's cookies and storage. Chrome allows only one process to use a
+profile at a time, so close any Chrome instance using that directory before
+opening a Herdr browser pane.
+
+Set `cdpPort` to attach to an already-running Chrome or Chromium instance on
+`127.0.0.1` instead of launching a plugin-owned browser. Herdr Browser creates
+and owns its tabs in that browser, but disconnecting or closing the plugin does
+not terminate the external browser. Start Chrome with a loopback debugging port:
+
+```bash
+google-chrome --remote-debugging-port=9222 --user-data-dir=/tmp/herdr-browser-cdp
+```
+
+Then set `"cdpPort": 9222`. Modern Chrome requires a non-default user data
+directory for remote debugging. The same setting can be supplied directly as
+`HERDR_BROWSER_CDP_PORT=9222`.
 
 `linkOpenPlacement` accepts `split`, `tab`, `zoomed`, or `overlay`. An overlay
 is the recommended transient, popup-like browser surface. True Herdr `popup`
@@ -227,7 +255,7 @@ herdr server reload-config
 
 ## Chromium Discovery
 
-The plugin launches a separate headless Chromium process with a dedicated,
+By default, the plugin launches a separate headless Chromium process with a dedicated,
 persistent profile for each Herdr session. Cookies, origin storage, consent
 state, and logins survive browser pane and daemon restarts within that session.
 It does not attach to your normal browser process or reuse your normal browser

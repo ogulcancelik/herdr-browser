@@ -20,5 +20,8 @@ test("capture scale reduces raster bounds without changing viewport inputs", () 
     maxWidth: 534,
     maxHeight: 594,
   });
-  expect(scaledCaptureSize(1068, 1188, 1)).toBeNull();
+  expect(scaledCaptureSize(1068, 1188, 1)).toEqual({
+    maxWidth: 1068,
+    maxHeight: 1188,
+  });
 });

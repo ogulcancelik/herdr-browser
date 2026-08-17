@@ -25,12 +25,15 @@ export type BrowserPluginConfig = {
   splitDirection: "right" | "down";
   focusOnOpen: boolean;
   showDiagnostics: boolean;
+  audioEnabled: boolean;
   browserZoom: number;
   captureBackend: CaptureBackend;
   captureScale: number;
   screencastEveryNthFrame: 1 | 2;
   screencastPollMs: number;
   profileRoot: string | null;
+  profileDir: string | null;
+  cdpPort: number | null;
 };
 
 const DEFAULT_CONFIG: BrowserPluginConfig = {
@@ -38,12 +41,15 @@ const DEFAULT_CONFIG: BrowserPluginConfig = {
   splitDirection: "right",
   focusOnOpen: true,
   showDiagnostics: false,
+  audioEnabled: false,
   browserZoom: DEFAULT_BROWSER_ZOOM,
   captureBackend: DEFAULT_CAPTURE_BACKEND,
   captureScale: DEFAULT_CAPTURE_SCALE,
   screencastEveryNthFrame: DEFAULT_SCREENCAST_EVERY_NTH_FRAME,
   screencastPollMs: DEFAULT_SCREENCAST_POLL_MS,
   profileRoot: null,
+  profileDir: null,
+  cdpPort: null,
 };
 const configWriteQueue = new SerialQueue();
 
@@ -73,6 +79,9 @@ export function normalizeConfig(raw: unknown): BrowserPluginConfig {
     showDiagnostics: typeof source.showDiagnostics === "boolean"
       ? source.showDiagnostics
       : DEFAULT_CONFIG.showDiagnostics,
+    audioEnabled: typeof source.audioEnabled === "boolean"
+      ? source.audioEnabled
+      : DEFAULT_CONFIG.audioEnabled,
     browserZoom: configuredBrowserZoom(source),
     captureBackend: parseCaptureBackend(source.captureBackend),
     captureScale: validCaptureScale(source.captureScale)
@@ -87,6 +96,10 @@ export function normalizeConfig(raw: unknown): BrowserPluginConfig {
     profileRoot: typeof source.profileRoot === "string" && source.profileRoot.trim().length > 0
       ? source.profileRoot.trim()
       : DEFAULT_CONFIG.profileRoot,
+    profileDir: typeof source.profileDir === "string" && source.profileDir.trim().length > 0
+      ? source.profileDir.trim()
+      : DEFAULT_CONFIG.profileDir,
+    cdpPort: validPort(source.cdpPort) ? source.cdpPort : DEFAULT_CONFIG.cdpPort,
   };
 }
 
@@ -98,10 +111,19 @@ export function applyBrowserConfigEnv(
   env.HERDR_BROWSER_CAPTURE_SCALE = String(config.captureScale);
   env.HERDR_BROWSER_SCREENCAST_EVERY_NTH_FRAME = String(config.screencastEveryNthFrame);
   env.HERDR_BROWSER_SCREENCAST_POLL_MS = String(config.screencastPollMs);
+  if (env.HERDR_BROWSER_AUDIO_ENABLED === undefined && config.audioEnabled) {
+    env.HERDR_BROWSER_AUDIO_ENABLED = "1";
+  }
   if (config.profileRoot) {
     env.HERDR_BROWSER_PROFILE_ROOT = config.profileRoot;
   } else {
     delete env.HERDR_BROWSER_PROFILE_ROOT;
+  }
+  if (env.HERDR_BROWSER_PROFILE_DIR === undefined && config.profileDir) {
+    env.HERDR_BROWSER_PROFILE_DIR = config.profileDir;
+  }
+  if (env.HERDR_BROWSER_CDP_PORT === undefined && config.cdpPort) {
+    env.HERDR_BROWSER_CDP_PORT = String(config.cdpPort);
   }
 }
 
@@ -178,4 +200,8 @@ function parseDirection(value: unknown): BrowserPluginConfig["splitDirection"] {
     return value;
   }
   return DEFAULT_CONFIG.splitDirection;
+}
+
+function validPort(value: unknown): value is number {
+  return Number.isInteger(value) && (value as number) >= 1 && (value as number) <= 65_535;
 }

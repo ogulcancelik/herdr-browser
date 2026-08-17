@@ -39,6 +39,16 @@ type CaptureScreenshotResult = {
   data: string;
 };
 
+type LayoutMetricsResult = {
+  cssVisualViewport: {
+    pageX: number;
+    pageY: number;
+    clientWidth: number;
+    clientHeight: number;
+    zoom: number;
+  };
+};
+
 type ScreencastFrameParams = {
   data?: unknown;
   sessionId?: unknown;
@@ -765,12 +775,57 @@ export async function captureScreenshot(
   await writeFile(outputPath, Buffer.from(data, "base64"));
 }
 
-export async function captureScreenshotData(session: BrowserSession): Promise<string> {
+export async function captureScreenshotData(
+  session: BrowserSession,
+  capture: ScreencastCaptureSize | null = null,
+  sessionId = session.sessionId,
+): Promise<string> {
+  let clip: { x: number; y: number; width: number; height: number; scale: number } | undefined;
+  if (capture) {
+    const metrics = await session.cdp.send<LayoutMetricsResult>(
+      "Page.getLayoutMetrics",
+      undefined,
+      sessionId,
+    );
+    const visual = metrics.cssVisualViewport;
+    const zoom = visual.zoom || 1;
+    const width = visual.clientWidth * zoom;
+    const height = visual.clientHeight * zoom;
+    const deviceScaleFactor = session.viewport?.deviceScaleFactor ?? 1;
+    clip = {
+      x: visual.pageX * zoom,
+      y: visual.pageY * zoom,
+      width,
+      height,
+      scale: Math.min(
+        capture.maxWidth / (width * deviceScaleFactor),
+        capture.maxHeight / (height * deviceScaleFactor),
+      ),
+    };
+  }
   const result = await session.cdp.send<CaptureScreenshotResult>("Page.captureScreenshot", {
     format: "png",
     fromSurface: true,
-  }, session.sessionId);
+    ...(clip ? { clip } : {}),
+  }, sessionId);
   return result.data;
+}
+
+export async function captureScreencastRefreshFallback(
+  session: BrowserSession,
+  capture: ScreencastCaptureSize | null = session.screencast.capture,
+  sessionId = session.sessionId,
+): Promise<string | null> {
+  await ensureScreencast(session, capture);
+  if (hasFreshScreencastFrame(session)) {
+    return null;
+  }
+  try {
+    await waitForFreshScreencastFrame(session, FRESH_SCREENCAST_FRAME_TIMEOUT_MS);
+    return null;
+  } catch {
+    return await captureScreenshotData(session, capture, sessionId);
+  }
 }
 
 export async function captureFrameData(
@@ -1095,7 +1150,7 @@ export async function automationDescriptor(
       : null,
     url: info.url,
     title: info.title,
-    chrome_pid: session.chrome.process.pid ?? null,
+    chrome_pid: session.chrome.process?.pid ?? null,
     chrome_executable: session.chrome.executable,
     chrome_profile_dir: session.chrome.profileDir,
     viewport,
