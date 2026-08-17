@@ -62,6 +62,8 @@ const MIN_RENDER_INTERVAL_MS = 50;
 const STATUS_POLL_MS = 1_000;
 const CELL_METRICS_TTL_MS = 1_000;
 const HOVER_THROTTLE_MS = 40;
+const SYNCHRONIZED_OUTPUT_START = "\x1b[?2026h";
+const SYNCHRONIZED_OUTPUT_END = "\x1b[?2026l";
 const FALLBACK_CELL_PIXELS = {
   width: 10,
   height: 20,
@@ -127,6 +129,7 @@ type RenderContext = {
   // Most rerenders reuse this instead of re-fetching from the daemon.
   latestStatus: DaemonStatus | null;
   latestMetrics: DaemonMetrics | null;
+  lastToolbarText: string | null;
   // Set once the daemon or this view is confirmed gone (410 / no-daemon
   // error). Polling stops and the pane shows a fixed "session ended" screen
   // instead of silently retrying forever.
@@ -226,6 +229,7 @@ async function main() {
       : null,
     latestStatus: null,
     latestMetrics: null,
+    lastToolbarText: null,
     sessionEnded: false,
     pollHandles: {
       heartbeat: null,
@@ -279,8 +283,6 @@ async function renderOnce(
     tabs: info.tabs,
   });
 
-  process.stdout.write(options.clearScreen ? "\x1b[2J\x1b[H" : "\x1b[H");
-  process.stdout.write(toolbar.text);
   const renderedViaDirectStream = shouldWatchResize()
     ? await renderDaemonGraphicsStream(context, {
       columns: size.columns,
@@ -298,12 +300,20 @@ async function renderOnce(
       ? context.paneGraphics?.transport ?? "native"
       : "kitty-pty";
     if (!renderedViaPaneGraphics) {
-      process.stdout.write(`\x1b[${TOOLBAR_ROWS + 1};1H`);
-      process.stdout.write(encodeKittyPng(png, {
+      const image = encodeKittyPng(png, {
         columns: size.columns,
         rows: imageRows,
         deletePrevious: options.deletePrevious,
-      }));
+      });
+      process.stdout.write(synchronizedOutput(
+        `${toolbarUpdate(context, toolbar.text, options.clearScreen)}\x1b[${TOOLBAR_ROWS + 1};1H${image}`,
+      ));
+    }
+  }
+  if (renderedViaDirectStream || transport !== "kitty-pty") {
+    const update = toolbarUpdate(context, toolbar.text, options.clearScreen);
+    if (update) {
+      process.stdout.write(synchronizedOutput(update));
     }
   }
   writeDiagnosticsLine(context, size, renderStatusLine({
@@ -325,6 +335,18 @@ async function renderOnce(
     tabs: info.tabs,
     toolbar: toolbar.layout,
   };
+}
+
+function toolbarUpdate(context: RenderContext, text: string, clearScreen: boolean): string {
+  if (!clearScreen && context.lastToolbarText === text) {
+    return "";
+  }
+  context.lastToolbarText = text;
+  return `${clearScreen ? "\x1b[2J" : ""}\x1b[H${text}`;
+}
+
+export function synchronizedOutput(value: string): string {
+  return value ? `${SYNCHRONIZED_OUTPUT_START}${value}${SYNCHRONIZED_OUTPUT_END}` : "";
 }
 
 async function renderDaemonGraphicsStream(

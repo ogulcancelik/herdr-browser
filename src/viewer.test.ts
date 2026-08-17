@@ -1,6 +1,12 @@
 import { expect, test } from "bun:test";
 
-import { pageRows, renderToolbar, sameStreamParams, toolbarActionsFromMouseEvents } from "./viewer";
+import {
+  pageRows,
+  renderToolbar,
+  sameStreamParams,
+  synchronizedOutput,
+  toolbarActionsFromMouseEvents,
+} from "./viewer";
 
 const tabs = [
   { targetId: "one", title: "First", url: "https://one.test", active: true },
@@ -80,6 +86,11 @@ test("browser toolbar keeps an overflowing active tab actionable", () => {
 test("page rows reserve only browser chrome and enabled diagnostics", () => {
   expect(pageRows(24, false)).toBe(22);
   expect(pageRows(24, true)).toBe(21);
+});
+
+test("terminal updates use synchronized output", () => {
+  expect(synchronizedOutput("frame")).toBe("\x1b[?2026hframe\x1b[?2026l");
+  expect(synchronizedOutput("")).toBe("");
 });
 
 test("sameStreamParams requires prior params to skip a re-POST", () => {
