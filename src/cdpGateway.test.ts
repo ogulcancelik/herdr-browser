@@ -131,6 +131,7 @@ describe("view-scoped CDP gateway", () => {
     cleanups.push(gateway.close);
     const client = await CdpClient.connect(gateway.browserWebSocketUrl);
     cleanups.push(() => client.close());
+    await upstream.connected;
 
     await expect(client.send("Target.createTarget", { url: "about:blank" }))
       .rejects.toThrow("claim failed");
@@ -188,6 +189,10 @@ function fakeController(
 
 function fakeCdpServer(options: { emitForeignDuringCreate?: boolean } = {}) {
   const receivedMethods: string[] = [];
+  let resolveConnected: () => void;
+  const connected = new Promise<void>((resolve) => {
+    resolveConnected = resolve;
+  });
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -201,6 +206,9 @@ function fakeCdpServer(options: { emitForeignDuringCreate?: boolean } = {}) {
       return new Response("not found", { status: 404 });
     },
     websocket: {
+      open() {
+        resolveConnected();
+      },
       message(socket, raw) {
         const message = JSON.parse(typeof raw === "string" ? raw : raw.toString()) as {
           id: number;
@@ -299,7 +307,7 @@ function fakeCdpServer(options: { emitForeignDuringCreate?: boolean } = {}) {
       },
     },
   });
-  return Object.assign(server, { receivedMethods });
+  return Object.assign(server, { receivedMethods, connected });
 }
 
 function tab(targetId: string, active: boolean): BrowserTabInfo {
